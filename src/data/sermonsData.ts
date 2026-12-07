@@ -3,14 +3,74 @@ import { Sermon } from '../types';
 // ============================================================================
 // CANAAN SHIN SHENG CHRISTIAN CHURCH - SUNDAY SERMONS MASTER DATA
 // Auto-generated & Synced for GitHub Repository & Cloudflare Pages Deployment
-// Updated at: 2026-11-23T23:37:17.523Z
+// Updated at: 2026-12-07T17:38:54.365Z
 // Authoritative Constant: SERMON_CONTENT_LIST (Retaining latest Sunday sermons)
 // Total Sermons: 9
 // ============================================================================
 
-export const SERMONS_DATA_VERSION = "version-2026-11-23-mwtwo4pf";
+export const SERMONS_DATA_VERSION = "version-2026-12-07-mxdk163h";
 
 export const SERMON_CONTENT_LIST: Sermon[] = [
+  {
+    "id": "sermon-20261206",
+    "title": "A Savior Has Been Born to You",
+    "titleZh": "為你們生了救主",
+    "speaker": "Rev. Wenfeng Su",
+    "speakerZh": "蘇文峰 牧師",
+    "date": "2026-12-06",
+    "scripture": "Luke 2:8-11",
+    "scriptureZh": "路加福音第 2 章第 8-11 節",
+    "series": "Sunday Message",
+    "seriesZh": "主日證道",
+    "summary": "Sunday sermon delivered at Canaan Shin Sheng Christian Church by Rev. Wenfeng Su on \"A Savior Has Been Born to You\", reflecting on Luke 2:8-11, reminding believers of Jesus Christ the newborn King who brings salvation, hope, and peace, calling us to look to and follow Him daily as the true King of our lives.",
+    "summaryZh": "加南新生基督教會主日崇拜，蘇文峰 牧師證道傳講《為你們生了救主》，分享經文「路加福音第 2 章第 8-11 節」，帶領弟兄姊妹再次認識為我們降生的救主與新生王——主耶穌基督；祂帶來了救恩、盼望與平安，提醒我們在生活中持續仰望祂、跟隨祂，讓基督成為生命真正的王。",
+    "points": [
+      "1. Shepherds Keeping Watch in the Fields of Bethlehem (Luke 2:8)",
+      "2. The Glory of the Lord and Good News of Great Joy (Luke 2:9-10)",
+      "3. Born in the City of David: A Savior Who Is Christ the Lord (Luke 2:11)",
+      "4. Looking to Him and Following Him Daily as the True King of Our Lives"
+    ],
+    "pointsZh": [
+      "一、伯利恆野地牧羊人的守候（路加福音 2:8）",
+      "二、主的榮光四面照著與大喜的信息（路加福音 2:9-10）",
+      "三、在大衛的城裡為你們生了救主，就是主基督（路加福音 2:11）",
+      "四、在生活中持續仰望並跟隨祂，讓基督成為我們生命真正的王"
+    ],
+    "videoUrl": "",
+    "videoPasscode": "25226",
+    "showVideo": false,
+    "showAudio": false
+  },
+  {
+    "id": "sermon-20261129",
+    "title": "Ten Were Healed, Why Was Only One Saved?",
+    "titleZh": "十個被醫治，為什麼只有一個人得救？",
+    "speaker": "Rev. Wei Zheng",
+    "speakerZh": "鄭偉 牧師",
+    "date": "2026-11-29",
+    "scripture": "Luke 17:11-19",
+    "scriptureZh": "路加福音第 17 章第 11-19 節",
+    "series": "Sunday Message",
+    "seriesZh": "主日證道",
+    "summary": "Sunday sermon delivered at Canaan Shin Sheng Christian Church by Rev. Wei Zheng on \"Ten Were Healed, Why Was Only One Saved?\", reflecting on Luke 17:11-19, walking through the cry in desperation, healing through obedience, the gratitude of returning to glorify God, and ultimate salvation through faith.",
+    "summaryZh": "加南新生基督教會主日崇拜，鄭偉 牧師證道傳講《十個被醫治，為什麼只有一個人得救？》，分享經文「路加福音第 17 章第 11-19 節」。透過十個大痲瘋病人蒙醫治卻唯獨撒瑪利亞人回來歸榮耀與神的經歷，勉勵弟兄姊妹在絕望中呼求、憑順服經歷醫治，更不忘主恩、常存感恩的心，領受因信而來的終極救贖。",
+    "points": [
+      "1. The Cry in Desperation (Luke 17:11-13)",
+      "2. Healing Through Obedience (Luke 17:14)",
+      "3. The Gratitude of the One Who Returned (Luke 17:15-16)",
+      "4. The Ultimate Redemption of Faith (Luke 17:17-19)"
+    ],
+    "pointsZh": [
+      "一、絕望中的呼求：（路 17:11-13）",
+      "二、順服中的醫治：（路 17:14）",
+      "三、歸回者的感恩：（路 17:15-16）",
+      "四、信心的終極救贖：（路 17:17-19）"
+    ],
+    "videoUrl": "",
+    "videoPasscode": "25226",
+    "showVideo": false,
+    "showAudio": false
+  },
   {
     "id": "sermon-20261122",
     "title": "Understanding God's Building",
@@ -211,64 +271,6 @@ export const SERMON_CONTENT_LIST: Sermon[] = [
       "一、常在主裡面的生命連結（約翰福音 15:4）",
       "二、離了基督我們不能做什麼（約翰福音 15:5a）",
       "三、多結果子榮耀父神（約翰福音 15:5b）"
-    ],
-    "videoUrl": "",
-    "videoPasscode": "25226",
-    "showVideo": false,
-    "showAudio": false
-  },
-  {
-    "id": "sermon-20261004",
-    "title": "How to Open Our Spiritual Eyes",
-    "titleZh": "如何打開屬靈的眼睛",
-    "speaker": "Elder Wansi",
-    "speakerZh": "萬四 長老",
-    "date": "2026-10-04",
-    "scripture": "Ephesians 1:17-18, John 17:3, Philippians 3:10, Romans 8:18",
-    "scriptureZh": "以弗所書 1:17-18, 約翰福音 17:3, 腓立比書 3:10, 羅馬書 8:18",
-    "series": "Sunday Message",
-    "seriesZh": "主日證道",
-    "summary": "Sunday sermon delivered at Canaan Shin Sheng Christian Church by Elder Wansi on \"How to Open Our Spiritual Eyes\", reflecting on Ephesians 1:17-18, John 17:3, Philippians 3:10, Romans 8:18.",
-    "summaryZh": "加南新生基督教會主日崇拜，萬四 長老證道傳講《如何打開屬靈的眼睛》，分享經文「以弗所書 1:17-18, 約翰福音 17:3, 腓立比書 3:10, 羅馬書 8:18」，勸勉弟兄姊妹憑信心看見神的作為，用愛看待身邊人，滿懷盼望仰望主。",
-    "points": [
-      "1. Opening the eyes of faith (Ephesians 1:17-18)",
-      "2. Opening the eyes of love (John 17:3, Philippians 3:10)",
-      "3. Opening the eyes of hope (Romans 8:18)"
-    ],
-    "pointsZh": [
-      "一、打開信心的眼睛（以弗所書 1:17-18）",
-      "二、打開愛的眼睛（約翰福音 17:3、腓立比書 3:10）",
-      "三、打開盼望的眼睛（羅馬書 8:18）"
-    ],
-    "videoUrl": "",
-    "videoPasscode": "25226",
-    "showVideo": false,
-    "showAudio": false
-  },
-  {
-    "id": "sermon-20260927",
-    "title": "Knowing the Gospel of Jesus Christ",
-    "titleZh": "認識耶穌基督的福音",
-    "speaker": "Brother Shaoxin Li",
-    "speakerZh": "李紹信 弟兄",
-    "date": "2026-09-27",
-    "scripture": "Mark 1:1-15",
-    "scriptureZh": "馬可福音第一章",
-    "series": "Sunday Message",
-    "seriesZh": "主日證道",
-    "summary": "Sunday sermon delivered at Canaan Shin Sheng Christian Church by Brother Shaoxin Li on \"Knowing the Gospel of Jesus Christ\", reflecting on Mark 1.",
-    "summaryZh": "加南新生基督教會主日崇拜，李紹信 弟兄證道傳講《認識耶穌基督的福音》，分享馬可福音第一章，帶領弟兄姊妹認識福音的根基、核心、傳揚與使命，忠心跟隨基督並傳承信仰。",
-    "points": [
-      "1. True vs. false gospel",
-      "2. The foundation and core of the gospel",
-      "3. Proclamation and heritage of the gospel",
-      "4. The great mission of the gospel"
-    ],
-    "pointsZh": [
-      "一、福音的真假與根基",
-      "二、福音的核心與真理",
-      "三、福音的傳揚與傳承",
-      "四、福音的使命與行動"
     ],
     "videoUrl": "",
     "videoPasscode": "25226",
