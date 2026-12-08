@@ -15,6 +15,7 @@ import { PhotoEditModal } from './PhotoEditModal';
 import { BatchPhotoEditModal } from './BatchPhotoEditModal';
 import { GalleryGitHubSyncModal } from './GalleryGitHubSyncModal';
 import { GoogleAlbumModal } from './GoogleAlbumModal';
+import xmasGarlandBgUrl from '../assets/images/christmas_festive_garland_bg_1796665790569.jpg';
 import { 
   Images, 
   ExternalLink, 
@@ -1071,10 +1072,19 @@ export const PhotoGallerySection: React.FC<PhotoGalleryProps> = ({ lang, adminEm
   const currentPhoto = selectedPhotoIndex !== null ? filteredPhotos[selectedPhotoIndex] : null;
 
   return (
-    <section id="gallery" className="py-20 md:py-28 bg-slate-900 text-white relative overflow-hidden">
+    <section id="gallery" className="py-20 md:py-28 bg-[#05140e] text-white relative overflow-hidden">
+      <div className="absolute inset-0 pointer-events-none select-none overflow-hidden">
+        <img
+          src={xmasGarlandBgUrl}
+          alt=""
+          aria-hidden="true"
+          className="w-full h-full object-cover opacity-25"
+        />
+        <div className="absolute inset-0 bg-gradient-to-b from-[#05140e]/90 via-[#081c14]/75 to-[#05140e]/95" />
+      </div>
       {/* Background Decorative Lighting */}
-      <div className="absolute top-0 left-1/4 w-96 h-96 bg-amber-600/10 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute bottom-0 right-1/4 w-96 h-96 bg-indigo-600/10 rounded-full blur-3xl pointer-events-none" />
+      <div className="absolute top-0 left-1/4 w-96 h-96 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
+      <div className="absolute bottom-0 right-1/4 w-96 h-96 bg-rose-700/15 rounded-full blur-3xl pointer-events-none" />
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
         

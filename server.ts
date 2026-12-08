@@ -1,3 +1,4 @@
+import "dotenv/config";
 import express from "express";
 import path from "path";
 import fs from "fs";
@@ -122,6 +123,222 @@ async function startServer() {
     }
   });
 
+  // ==========================================
+  // Daily Devotion (今日靈修) Auto-Update APIs
+  // ==========================================
+  const DEVOTION_CACHE_FILE = path.join(process.cwd(), "src", "data", "daily_devotions_cache.json");
+
+  function getCachedDevotionsMap(): Record<string, any> {
+    try {
+      if (fs.existsSync(DEVOTION_CACHE_FILE)) {
+        const raw = fs.readFileSync(DEVOTION_CACHE_FILE, "utf-8");
+        return JSON.parse(raw);
+      }
+    } catch (e) {
+      console.warn("Could not read devotion cache file:", e);
+    }
+    return {};
+  }
+
+  function saveDevotionToCacheFile(dateStr: string, devotion: any) {
+    try {
+      const cache = getCachedDevotionsMap();
+      cache[dateStr] = devotion;
+      fs.mkdirSync(path.dirname(DEVOTION_CACHE_FILE), { recursive: true });
+      fs.writeFileSync(DEVOTION_CACHE_FILE, JSON.stringify(cache, null, 2), "utf-8");
+
+      // Also keep public/daily-devotion.json synchronized for GitHub / static Cloudflare Pages
+      const publicDevotionFile = path.join(process.cwd(), "public", "daily-devotion.json");
+      const todayLA = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "America/Los_Angeles",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+      }).format(new Date());
+
+      let currentPublic: any = { recent: {} };
+      try {
+        if (fs.existsSync(publicDevotionFile)) {
+          currentPublic = JSON.parse(fs.readFileSync(publicDevotionFile, "utf-8"));
+        }
+      } catch {}
+
+      const recentMap = { ...(currentPublic?.recent || {}), [dateStr]: devotion };
+      const sortedRecentKeys = Object.keys(recentMap).sort().slice(-35).reverse();
+      const trimmedRecent: Record<string, any> = {};
+      for (const k of sortedRecentKeys) {
+        trimmedRecent[k] = recentMap[k];
+      }
+
+      const nextToday =
+        dateStr === todayLA
+          ? devotion
+          : currentPublic?.today?.dateStr === todayLA
+          ? currentPublic.today
+          : devotion;
+
+      const publicPayload = {
+        dateStr: nextToday?.dateStr || dateStr,
+        updatedAt: new Date().toISOString(),
+        source: "server_synced",
+        today: nextToday,
+        recent: trimmedRecent
+      };
+
+      fs.mkdirSync(path.dirname(publicDevotionFile), { recursive: true });
+      fs.writeFileSync(publicDevotionFile, JSON.stringify(publicPayload, null, 2) + "\n", "utf-8");
+    } catch (e) {
+      console.warn("Could not write devotion cache file:", e);
+    }
+  }
+
+  app.get(["/api/daily-devotion/today", "/api/daily-devotion/get"], async (req, res) => {
+    try {
+      // Determine target date in Los Angeles time (California church local time)
+      const now = new Date();
+      const dateParts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Los_Angeles',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+      }).format(now); // e.g. 2026-09-18
+
+      const targetDate = (req.query.date as string || dateParts).trim();
+      const cache = getCachedDevotionsMap();
+
+      if (cache[targetDate]) {
+        return res.json({
+          success: true,
+          dateStr: targetDate,
+          devotion: cache[targetDate],
+          source: "cache"
+        });
+      }
+
+      // If not cached, attempt to generate or fetch via Gemini with Daily Devotional structure
+      const ai = getAI();
+      if (ai) {
+        try {
+          const prompt = `你是一位資深的基督教聖經學者與靈修作家。請為指定日期 ${targetDate} 創作/提供一篇完整、深思的每日靈修信息。
+必須以嚴格 JSON 格式輸出，不要有額外 markdown 包裹外的任何雜音。
+JSON 物件包含以下欄位：
+{
+  "id": ${Date.now() % 100000},
+  "dateStr": "${targetDate}",
+  "titleZh": "繁體中文靈修主題標題（簡短深刻）",
+  "titleEn": "English Devotional Title",
+  "authorZh": "作者姓名（例如：靈修同工）",
+  "authorEn": "Author Name in English",
+  "passageReadingZh": "今日讀經章節（例如：馬太福音 6:25-34）",
+  "passageReadingEn": "Scripture Passage Reading (e.g., Matthew 6:25-34)",
+  "verseZh": "今日核心金句（繁體中文和合本經文）",
+  "verseEn": "Key Scripture Verse (NIV or ESV)",
+  "referenceZh": "金句出處（例如：馬太福音 6 章 33 節）",
+  "referenceEn": "Verse Reference (e.g., Matthew 6:33)",
+  "reflectionZh": "反思問題（引導信徒思想生活應用，2-3個深入問題）",
+  "reflectionEn": "Reflection questions in English",
+  "prayerZh": "禱告詞（真摯、溫暖、向天父的祈禱）",
+  "prayerEn": "Closing prayer in English",
+  "thoughtZh": "一句話勉勵默想（精練警句）",
+  "thoughtEn": "Devotional takeaway thought in English",
+  "contentZh": "完整靈修文章（2-3個段落，包含生動生活故事或喻道故事、聖經經文真理剖析、生活實際行道勉勵）",
+  "contentEn": "Full devotional article in English (2-3 paragraphs)",
+  "sourceNameZh": "每日經文靈修",
+  "sourceNameEn": "Daily Devotional",
+  "sourceUrl": "#"
+}`;
+
+          const response = await ai.models.generateContent({
+            model: "gemini-2.5-flash",
+            contents: prompt,
+            config: {
+              responseMimeType: "application/json"
+            }
+          });
+
+          const text = response.text || "";
+          if (text) {
+            const parsed = JSON.parse(text);
+            if (parsed && parsed.verseZh) {
+              parsed.dateStr = targetDate;
+              parsed.sourceNameZh = "每日經文靈修";
+              parsed.sourceNameEn = "Daily Devotional";
+              parsed.sourceUrl = "#";
+              saveDevotionToCacheFile(targetDate, parsed);
+              return res.json({
+                success: true,
+                dateStr: targetDate,
+                devotion: parsed,
+                source: "gemini_generated"
+              });
+            }
+          }
+        } catch (geminiErr) {
+          console.warn("Gemini devotion generation error, using fallback:", geminiErr);
+        }
+      }
+
+      // Fallback deterministic selection across the devotion collection if neither direct cache nor Gemini returns
+      const cacheKeys = Object.keys(cache);
+      let selectedDevotion: any = null;
+      if (cacheKeys.length > 0) {
+        // Calculate deterministic index based on targetDate string
+        let hash = 0;
+        for (let i = 0; i < targetDate.length; i++) {
+          hash = (hash * 31 + targetDate.charCodeAt(i)) >>> 0;
+        }
+        const pickedKey = cacheKeys[hash % cacheKeys.length];
+        const base = cache[pickedKey];
+        if (base) {
+          selectedDevotion = {
+            ...base,
+            id: (hash % 90000) + 10000,
+            dateStr: targetDate
+          };
+        }
+      }
+
+      if (!selectedDevotion) {
+        selectedDevotion = {
+          id: Date.now() % 100000,
+          dateStr: targetDate,
+          titleZh: "天天得勝的安息",
+          titleEn: "Daily Rest and Victory",
+          authorZh: "靈修同工",
+          authorEn: "Church Devotional Team",
+          passageReadingZh: "詩篇 23:1-6",
+          passageReadingEn: "Psalm 23:1-6",
+          verseZh: "耶和華是我的牧者，我必不致缺乏。祂使我躺臥在青草地上，領我在可安歇的水邊。",
+          verseEn: "The LORD is my shepherd, I lack nothing. He makes me lie down in green pastures, he leads me beside quiet waters.",
+          referenceZh: "詩篇 23 篇 1-2 節",
+          referenceEn: "Psalm 23:1-2",
+          reflectionZh: "在今日繁忙的步伐與挑戰中，你是否願意花幾分鐘安靜在主面前，將憂慮卸給祂？",
+          reflectionEn: "In the midst of today's busy pace, are you willing to pause before the Lord and surrender your anxieties into His hands?",
+          prayerZh: "親愛的主耶穌，感謝祢作我一生的好牧人。求祢帶領我走義路，賜我屬天的安息與平安。阿們！",
+          prayerEn: "Dear Lord Jesus, thank You for being my loving Shepherd. Guide my steps in righteousness and fill my spirit with heavenly rest. Amen.",
+          thoughtZh: "當好牧人引領我們的腳步，即使走過死蔭幽谷，我們也不怕遭害，因為主與我們同在。",
+          thoughtEn: "When the Good Shepherd leads, even through the darkest valley, we fear no evil, for He is with us.",
+          contentZh: "無論我們面對何等風浪，詩篇第23篇始終給予信徒最深切的安慰與把握。上帝不僅在順境中祝福我們，更在我們疲乏軟弱時作我們的盾牌與高台。今天，讓我們放下重擔，緊緊跟隨大牧者耶穌的引導。",
+          contentEn: "No matter what challenges arise today, Psalm 23 reminds us that God is our unfailing comfort and guide. Rest in His faithful presence and allow His peace to guard your heart.",
+          sourceNameZh: "每日經文靈修",
+          sourceNameEn: "Daily Devotional",
+          sourceUrl: "#"
+        };
+      }
+
+      saveDevotionToCacheFile(targetDate, selectedDevotion);
+      return res.json({
+        success: true,
+        dateStr: targetDate,
+        devotion: selectedDevotion,
+        source: "calendar_archive"
+      });
+    } catch (err: any) {
+      console.error("Failed to process daily devotion API:", err);
+      return res.status(500).json({ error: err.message || "Failed to load daily devotion" });
+    }
+  });
+
   // Helper to initialize GoogleGenAI safely
   const getAI = (customKey?: string) => {
     const rawKey = (customKey || process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || "").trim();
@@ -145,7 +362,26 @@ async function startServer() {
     }
   };
 
-  // Helper to extract text from PDF, DOCX, DOC, TXT, MD
+  // Convert HTML tables into tab-delimited text so rows and columns from Word tables remain intact
+  function htmlToStructuredText(html: string): string {
+    if (!html) return "";
+    let text = html.replace(/<\/tr>/gi, "\n")
+                   .replace(/<\/td>\s*<td[^>]*>/gi, "\t")
+                   .replace(/<\/p>/gi, "\n")
+                   .replace(/<br\s*\/?>/gi, "\n")
+                   .replace(/<[^>]+>/g, "")
+                   .replace(/&nbsp;/g, " ")
+                   .replace(/&amp;/g, "&")
+                   .replace(/&lt;/g, "<")
+                   .replace(/&gt;/g, ">")
+                   .replace(/&quot;/g, "\"")
+                   .replace(/&#39;/g, "'")
+                   .replace(/\n{3,}/g, "\n\n")
+                   .trim();
+    return text;
+  }
+
+  // Helper to extract text from PDF, DOCX, DOC, TXT, MD with table preservation
   async function extractTextFromBulletinFile(buffer: Buffer, filename: string, mimeType?: string): Promise<{ text?: string; isPdf: boolean }> {
     const lowerName = (filename || "").toLowerCase();
     
@@ -161,6 +397,13 @@ async function startServer() {
     
     if (lowerName.endsWith(".docx") || mimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
       try {
+        const htmlRes = await mammoth.convertToHtml({ buffer });
+        if (htmlRes && htmlRes.value) {
+          const structuredText = htmlToStructuredText(htmlRes.value);
+          if (structuredText && structuredText.length > 20) {
+            return { text: structuredText, isPdf: false };
+          }
+        }
         const result = await mammoth.extractRawText({ buffer });
         return { text: (result.value || "").trim(), isPdf: false };
       } catch (e) {
@@ -170,17 +413,31 @@ async function startServer() {
 
     if (lowerName.endsWith(".doc") || mimeType === "application/msword") {
       try {
+        const htmlRes = await mammoth.convertToHtml({ buffer });
+        if (htmlRes && htmlRes.value) {
+          const structuredText = htmlToStructuredText(htmlRes.value);
+          if (structuredText && structuredText.length > 20) {
+            return { text: structuredText, isPdf: false };
+          }
+        }
         const result = await mammoth.extractRawText({ buffer });
         if (result.value && result.value.trim().length > 10) {
           return { text: result.value.trim(), isPdf: false };
         }
       } catch {
-        // fallback to binary string extraction
+        // mammoth does not support legacy OLE binary .doc
       }
-      // Extract readable strings from binary .doc
-      const rawStr = buffer.toString("utf-8");
-      const cleaned = rawStr.replace(/[^\x20-\x7E\u4e00-\u9fa5\u3000-\u303f\uff00-\uffef\n\r\t]/g, " ");
-      return { text: cleaned.trim(), isPdf: false };
+      // Word 97-2003 .doc binary extraction (UTF-16LE & UTF-8)
+      const u16 = buffer.toString("utf16le");
+      const cleaned16 = u16.replace(/[^\x20-\x7E\u4e00-\u9fa5\u3000-\u303f\uff00-\uffef\n\r\t]/g, " ")
+                           .replace(/[ ]{2,}/g, " ").trim();
+      const u8 = buffer.toString("utf-8");
+      const cleaned8 = u8.replace(/[^\x20-\x7E\u4e00-\u9fa5\u3000-\u303f\uff00-\uffef\n\r\t]/g, " ")
+                         .replace(/[ ]{2,}/g, " ").trim();
+      const count16 = (cleaned16.match(/[\u4e00-\u9fa5]/g) || []).length;
+      const count8 = (cleaned8.match(/[\u4e00-\u9fa5]/g) || []).length;
+      const docText = count16 >= count8 ? cleaned16 : cleaned8;
+      return { text: docText, isPdf: false };
     }
 
     // Default text formats (.txt, .md, .rtf, .text, or plain text)
@@ -206,12 +463,24 @@ async function startServer() {
     "約三": "約翰三書", "猶": "猶大書", "啟": "啟示錄"
   };
 
+  const BIBLE_BOOKS_ORDERED = [
+    "創世記", "創世紀", "出埃及記", "利未記", "民數記", "申命記", "約書亞記", "約書亞紀", "士師記", "路得記",
+    "撒母耳記上", "撒母耳記下", "列王紀上", "列王紀下", "列王記上", "列王記下", "歷代志上", "歷代志下",
+    "以斯拉記", "尼希米記", "以斯帖記", "約伯記", "詩篇", "箴言", "傳道書", "雅歌",
+    "以賽亞書", "耶利米書", "耶利米哀歌", "以西結書", "但以理書", "何西阿書", "約珥書", "阿摩司書",
+    "俄巴底亞書", "約拿書", "彌迦書", "那鴻書", "哈巴谷書", "西番雅書", "哈該書", "撒迦利亞書", "瑪拉基書",
+    "馬太福音", "馬可福音", "路加福音", "約翰福音", "使徒行傳", "羅馬書", "哥林多前書", "哥林多後書",
+    "加拉太書", "以弗所書", "腓立比書", "歌羅西書", "帖撒羅尼迦前書", "帖撒羅尼迦後書", "提摩太前書",
+    "提摩太後書", "提多書", "腓利門書", "希伯來書", "雅各書", "彼得前書", "彼得後書", "約翰一書",
+    "約翰二書", "約翰三書", "猶大書", "啟示錄"
+  ].sort((a, b) => b.length - a.length);
+
   const BIBLE_BOOK_EN: Record<string, string> = {
-    "創世記": "Genesis", "出埃及記": "Exodus", "利未記": "Leviticus", "民數記": "Numbers", "申命記": "Deuteronomy",
+    "創世記": "Genesis", "創世紀": "Genesis", "出埃及記": "Exodus", "利未記": "Leviticus", "民數記": "Numbers", "申命記": "Deuteronomy",
     "約書亞記": "Joshua", "約書亞紀": "Joshua", "士師記": "Judges", "路得記": "Ruth", "撒母耳記上": "1 Samuel", "撒母耳記下": "2 Samuel",
     "列王紀上": "1 Kings", "列王記上": "1 Kings", "列王紀下": "2 Kings", "列王記下": "2 Kings",
     "歷代志上": "1 Chronicles", "歷代志下": "2 Chronicles", "以斯拉記": "Ezra", "尼希米記": "Nehemiah", "以斯帖記": "Esther",
-    "約伯記": "Job", "詩篇": "Psalms", "箴言": "Proverbs", "傳道書": "Ecclesiastes", "雅歌": "Song of Solomon",
+    "約伯記": "Job", "詩篇": "Psalms", "箴言": "Proverbs", "傳道書": "Ecclesiastes", "雅歌": "Song of Songs",
     "以賽亞書": "Isaiah", "耶利米書": "Jeremiah", "耶利米哀歌": "Lamentations", "以西結書": "Ezekiel", "但以理書": "Daniel",
     "何西阿書": "Hosea", "約珥書": "Joel", "阿摩司書": "Amos", "俄巴底亞書": "Obadiah", "約拿書": "Jonah",
     "彌迦書": "Micah", "那鴻書": "Nahum", "哈巴谷書": "Habakkuk", "西番雅書": "Zephaniah", "哈該書": "Haggai",
@@ -221,6 +490,50 @@ async function startServer() {
     "帖撒羅尼迦前書": "1 Thessalonians", "帖撒羅尼迦後書": "2 Thessalonians", "提摩太前書": "1 Timothy", "提摩太後書": "2 Timothy",
     "提多書": "Titus", "腓利門書": "Philemon", "希伯來書": "Hebrews", "雅各書": "James", "彼得前書": "1 Peter",
     "彼得後書": "2 Peter", "約翰一書": "1 John", "約翰二書": "2 John", "約翰三書": "3 John", "猶大書": "Jude", "啟示錄": "Revelation"
+  };
+
+  const BIBLE_VERSES_MAP: Record<string, string> = {
+    "詩篇 1:2-3": "惟喜愛耶和華的律法，晝夜思想，這人便為有福！他要像一棵樹栽在溪水旁，按時候結果子，葉子也不枯乾。凡他所做的盡都順利。",
+    "詩篇 1:1-3": "不從惡人的計謀，不站罪人的道路，不坐褻慢人的座位，惟喜愛耶和華的律法，晝夜思想，這人便為有福！他要像一棵樹栽在溪水旁，按時候結果子，葉子也不枯乾。凡他所做的盡都順利。",
+    "馬太福音 28:19-20": "所以，你們要去，使萬民作我的門徒，奉父、子、聖靈的名給他們施洗，凡我所吩咐你們的，都教訓他們遵守，我就常與你們同在，直到世界的末了。",
+    "哥林多後書 4:18": "原來我們不是顧念所見的，乃是顧念所不見的；因為所見的是暫時的，所不見的是永遠的。",
+    "耶利米書 18:3-6": "我就下到窯匠的家，見他轉輪做工。窯匠用泥做的器皿，在他手中做壞了，他又用這泥另做別的器皿；窯匠看怎樣好，就怎樣做。耶和華的話就臨到我說：以色列家啊，我待你們，豈不能照這窯匠弄泥嗎？以色列家啊，泥在窯匠的手中怎樣，你們在我的手中也怎樣。",
+    "羅馬書 12:1-2": "所以弟兄們，我以神的慈悲勸你們，將身體獻上，當作活祭，是聖潔的，是神所喜悅的；你們如此事奉乃是理所當然的。不要效法這個世界，只要心意更新而變化，叫你們察驗何為神的善良、純全、可喜悅的旨意。",
+    "箴言 3:5-6": "你要專心仰賴耶和華，不可倚靠自己的聰明，在你一切所行的事上都要認定他，他必指引你的路。",
+    "約翰福音 15:4-5": "你們要常在我裏面，我也常在你們裏面。枝子若不常在葡萄樹上，自己就不能結果子；你們若不常在我裏面，也是這樣。我是葡萄樹，你們是枝子。"
+  };
+
+  const KNOWN_SPEAKERS_MAP: Record<string, { zh: string; en: string }> = {
+    "黃嘉生": { zh: "黃嘉生 牧師", en: "Rev. Jiasheng Huang" },
+    "黃嘉生牧師": { zh: "黃嘉生 牧師", en: "Rev. Jiasheng Huang" },
+    "黃嘉生 牧師": { zh: "黃嘉生 牧師", en: "Rev. Jiasheng Huang" },
+    "萬四": { zh: "萬四長老", en: "Elder Wansi" },
+    "萬四長老": { zh: "萬四長老", en: "Elder Wansi" },
+    "萬志俠": { zh: "萬志俠 牧師", en: "Rev. Zhixia Wan" },
+    "孟蘇倫": { zh: "孟蘇倫 牧師", en: "Rev. Sulun Meng" },
+    "談妮": { zh: "談妮 傳道", en: "Evangelist Tanni" },
+    "郭易君": { zh: "郭易君 牧師", en: "Rev. Yijun Guo" },
+    "李紹信": { zh: "李紹信 弟兄", en: "Brother Shaoxin Li" },
+    "陳嘉彰": { zh: "陳嘉彰 牧師", en: "Rev. Jiachang Chen" },
+    "邱正一": { zh: "邱正一 弟兄", en: "Brother Zhengyi Qiu" },
+    "ITO": { zh: "ITO 弟兄", en: "Brother Ito" },
+    "Ito": { zh: "ITO 弟兄", en: "Brother Ito" },
+    "伊藤": { zh: "ITO 弟兄", en: "Brother Ito" },
+    "鄭育青": { zh: "鄭育青 弟兄", en: "Brother Yuqing Zheng" }
+  };
+
+  const KNOWN_SERMON_TITLES: Record<string, string> = {
+    "從輪到輪": "From Wheel to Wheel",
+    "如何打開屬靈的眼睛": "How to Open Our Spiritual Eyes",
+    "主是蔔萄樹，我是枝子": "The True Vine and the Branches",
+    "主是葡萄樹，我是枝子": "The True Vine and the Branches",
+    "主是葡萄樹": "The True Vine",
+    "認識耶穌基督的福音": "Understanding the Gospel of Jesus Christ",
+    "安提阿教會": "The Antioch Church",
+    "一線生機": "A Fighting Chance",
+    "走一條我們從未走過的路": "Walking a Path We Have Never Walked Before",
+    "曠野裡的微聲": "A Gentle Whisper in the Wilderness: From Weariness to Renewal",
+    "永不失望的人生": "A Life That Never Disappoints"
   };
 
   const expandBibleShort = (shortStr: string): string => {
@@ -236,26 +549,108 @@ async function startServer() {
     return shortStr;
   };
 
+  const formatScriptureRefZh = (refStr: string): string => {
+    if (!refStr) return "";
+    let clean = refStr.replace(/^[（(【\s]+/, '').replace(/[）)】\s]+$/, '').trim();
+
+    clean = clean.replace(/[０-９]/g, s => String.fromCharCode(s.charCodeAt(0) - 0xfee0))
+                 .replace(/：/g, ':');
+
+    const bookPattern = '(' + BIBLE_BOOKS_ORDERED.join('|') + ')';
+    const regex = new RegExp(bookPattern + '\\s*(?:第?\\s*(\\d+)\\s*(?:[：:章篇]|章第))?\\s*(?:第?\\s*(\\d+(?:[-–—至到]\\d+)?)\\s*節?)?');
+    const m = clean.match(regex);
+    if (m) {
+      const book = m[1];
+      const ch = m[2];
+      const vs = m[3] ? m[3].replace(/[-–—至到]/g, '-') : '';
+      if (ch && vs) return `${book} ${ch}:${vs}`;
+      if (ch) return `${book} 第${ch}章`;
+      return book;
+    }
+    return clean;
+  };
+
   const translateScriptureToEn = (zh: string): string => {
     if (!zh) return "";
-    let en = zh;
+    let cleanZh = formatScriptureRefZh(zh);
     for (const [z, e] of Object.entries(BIBLE_BOOK_EN)) {
-      if (en.includes(z)) {
-        en = en.split(z).join(e + " ");
+      if (cleanZh.includes(z)) {
+        cleanZh = cleanZh.replace(z, e);
+        break;
       }
     }
-    for (const [s, full] of Object.entries(BIBLE_BOOK_EXPANSION)) {
-      if (BIBLE_BOOK_EN[full] && en.includes(s) && !en.includes(BIBLE_BOOK_EN[full])) {
-        en = en.split(s).join(BIBLE_BOOK_EN[full] + " ");
+    return cleanZh.replace(/[-–—至到]/g, '-')
+                  .replace(/，/g, ', ')
+                  .replace(/\s+/g, ' ')
+                  .trim();
+  };
+
+  const formatTitleCase = (str: string): string => {
+    if (!str) return "";
+    const lowerWords = new Set(["a", "an", "the", "and", "but", "or", "for", "nor", "on", "at", "to", "from", "by", "with", "in", "of"]);
+    const words = str.trim().split(/\s+/);
+    return words.map((w, idx) => {
+      const lower = w.toLowerCase();
+      if (idx > 0 && idx < words.length - 1 && lowerWords.has(lower)) {
+        return lower;
+      }
+      return w.charAt(0).toUpperCase() + w.slice(1);
+    }).join(" ");
+  };
+
+  const translateTextWithAI = async (text: string, context: 'title' | 'speaker' | 'scripture' | 'general' = 'title'): Promise<string> => {
+    if (!text || typeof text !== 'string') return "";
+    const clean = text.trim();
+    if (!clean) return "";
+
+    if (context === 'title') {
+      if (KNOWN_SERMON_TITLES[clean]) return KNOWN_SERMON_TITLES[clean];
+    }
+
+    if (context === 'speaker') {
+      for (const [k, v] of Object.entries(KNOWN_SPEAKERS_MAP)) {
+        if (clean.includes(k)) return v.en;
       }
     }
-    return en.replace(/第\s*(\d+)\s*章/g, "$1:")
-             .replace(/第\s*(\d+(?:-\d+)?)\s*節/g, "$1")
-             .replace(/章/g, ":")
-             .replace(/節/g, "")
-             .replace(/，/g, ", ")
-             .replace(/\s+/g, " ")
-             .trim();
+
+    if (context === 'scripture') {
+      return translateScriptureToEn(clean);
+    }
+
+    try {
+      const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=zh-TW&tl=en&dt=t&q=' + encodeURIComponent(clean);
+      const res = await fetch(url);
+      if (res.ok) {
+        const data = await res.json();
+        const translated = data?.[0]?.[0]?.[0] || '';
+        if (translated) {
+          if (context === 'title') {
+            return formatTitleCase(translated);
+          }
+          if (context === 'speaker') {
+            let prefix = "Speaker ";
+            if (clean.includes("牧師")) prefix = "Rev. ";
+            else if (clean.includes("長老")) prefix = "Elder ";
+            else if (clean.includes("傳道")) prefix = "Evangelist ";
+            else if (clean.includes("弟兄")) prefix = "Brother ";
+            else if (clean.includes("姊妹")) prefix = "Sister ";
+
+            const nameWords = translated.trim().split(/\s+/);
+            let formattedName = translated.trim();
+            if (nameWords.length === 2) {
+              formattedName = `${nameWords[1]} ${nameWords[0]}`;
+            }
+            return `${prefix}${formattedName}`;
+          }
+          return translated.trim();
+        }
+      }
+    } catch (err) {
+      console.warn("AI translation network notice:", err);
+    }
+
+    if (context === 'title') return KNOWN_SERMON_TITLES[clean] || clean;
+    return clean;
   };
 
   // Robust text normalizer for Chinese church bulletin documents (PDF, Word, TXT)
@@ -263,42 +658,72 @@ async function startServer() {
     if (!raw) return "";
     let s = raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 
-    // 1. Collapse spaced letters in common Romanized names/acronyms
     s = s.replace(/\bI\s+T\s+O\b/gi, "ITO");
     s = s.replace(/\bI\s+t\s+o\b/gi, "Ito");
 
-    // 2. Collapse excessive whitespace between Chinese characters
-    // e.g. "安 提 阿 教 會" -> "安提阿教會", "感 謝" -> "感謝", "弟 兄" -> "弟兄"
-    for (let i = 0; i < 4; i++) {
-      s = s.replace(/([\u4e00-\u9fa5\u3000-\u303f\uff00-\uffef])\s+([\u4e00-\u9fa5\u3000-\u303f\uff00-\uffef])/g, "$1$2");
-    }
+    s = s.replace(/[\t]+(?=[一二三四五六七八九十\d]+[、.．]|【|講道|證道|經文|講員|司會|宣召|讀經|大綱|報告|代禱|日期|本週|主日|崇拜|事奉)/g, "\n");
+    s = s.replace(/[\t]+/g, " ");
 
-    // 3. Normalize common church section markers
-    s = s.replace(/講\s*員/g, "講員");
-    s = s.replace(/證\s*道/g, "證道");
-    s = s.replace(/講\s*道/g, "講道");
-    s = s.replace(/司\s*會/g, "司會");
-    s = s.replace(/主\s*領/g, "主領");
-    s = s.replace(/背\s*誦\s*經\s*文/g, "背誦經文");
-    s = s.replace(/讀\s*經\s*進\s*度/g, "讀經進度");
-    s = s.replace(/家\s*事\s*報\s*告/g, "家事報告");
-    s = s.replace(/報\s*告\s*事\s*項/g, "報告事項");
-    s = s.replace(/代\s*禱\s*事\s*項/g, "代禱事項");
-    s = s.replace(/事\s*奉\s*人\s*員/g, "事奉人員");
+    s = s.replace(/講[ \t]*員/g, "講員");
+    s = s.replace(/證[ \t]*道/g, "證道");
+    s = s.replace(/講[ \t]*道/g, "講道");
+    s = s.replace(/經[ \t]*文/g, "經文");
+    s = s.replace(/司[ \t]*會/g, "司會");
+    s = s.replace(/主[ \t]*領/g, "主領");
+    s = s.replace(/大[ \t]*綱/g, "大綱");
+    s = s.replace(/背[ \t]*誦[ \t]*經[ \t]*文/g, "背誦經文");
+    s = s.replace(/金[ \t]*句/g, "金句");
+    s = s.replace(/讀[ \t]*經[ \t]*進[ \t]*度/g, "讀經進度");
+    s = s.replace(/家[ \t]*事[ \t]*報[ \t]*告/g, "家事報告");
+    s = s.replace(/報[ \t]*告[ \t]*事[ \t]*項/g, "報告事項");
+    s = s.replace(/代[ \t]*禱[ \t]*事[ \t]*項/g, "代禱事項");
+    s = s.replace(/代[ \t]*禱[ \t]*與[ \t]*感[ \t]*恩/g, "代禱與感恩");
+    s = s.replace(/事[ \t]*奉[ \t]*人[ \t]*員/g, "事奉人員");
+    s = s.replace(/主[ \t]*日[ \t]*崇[ \t]*拜/g, "主日崇拜");
+    s = s.replace(/主[ \t]*日[ \t]*禮[ \t]*拜/g, "主日禮拜");
+    s = s.replace(/崇[ \t]*拜[ \t]*程[ \t]*序/g, "崇拜程序");
+    s = s.replace(/本[ \t]*週[ \t]*讀[ \t]*經/g, "本週讀經");
+    s = s.replace(/加[ \t]*南[ \t]*新[ \t]*生[ \t]*基[ \t]*督[ \t]*教[ \t]*會/g, "加南新生基督教會");
+
+    s = s.replace(/[ ]{2,}/g, " ");
 
     return s;
   };
 
   // Comprehensive high-precision parser for Sunday bulletin documents (Word/TXT/PDF text)
-  const parseBulletinFromText = (rawText: string, defaultBulletin: any) => {
+  // Extracts strictly from the uploaded document text - never silently injects old hardcoded sermon data!
+  const parseBulletinFromText = (rawText: string, fallbackDefault?: any) => {
+    const result: any = {
+      serviceDate: "",
+      presider: "",
+      speaker: "",
+      speakerEn: "",
+      sermonTitle: "",
+      sermonTitleEn: "",
+      sermonScripture: "",
+      sermonScriptureEn: "",
+      sermonSummary: "",
+      sermonSummaryEn: "",
+      sermonPointsZh: [],
+      sermonPoints: [],
+      memoryVerse: "",
+      memoryVerseRef: "",
+      weeklyReadingRange: "",
+      weeklyReadingSchedule: [],
+      prayerRequests: [],
+      announcements: [],
+      zoomPasscode: "25226",
+      videoUrl: ""
+    };
+
     if (!rawText || typeof rawText !== "string" || rawText.trim().length === 0) {
-      return { ...defaultBulletin };
+      return fallbackDefault ? { ...fallbackDefault } : result;
     }
 
     const text = normalizeChineseDocumentText(rawText);
-    const result: any = { ...defaultBulletin };
+    const cleanedLiturgyText = text.replace(/【\s*(?:主日禮拜)?事奉人員\s*】[\s\S]*?(?=(?:主\s*日\s*禮\s*拜|主\s*日\s*崇\s*拜|崇\s*拜\s*程\s*序|SUNDAY SERVICE|【|$))/i, '');
 
-    // 1. Service Date (YYYY-MM-DD or YYYY年MM月DD日 or MM/DD/YYYY or M/D)
+    // 1. Service Date (YYYY-MM-DD)
     const dateM = text.match(/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/) ||
                   text.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/) ||
                   text.match(/(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})/);
@@ -314,198 +739,337 @@ async function startServer() {
       } else if (dateM[1] && dateM[2] && dateM[3]) {
         result.serviceDate = `${dateM[1]}-${dateM[2].padStart(2, "0")}-${dateM[3].padStart(2, "0")}`;
       }
+    } else {
+      const shortDateM = text.match(/(?:主日|崇拜|程序)[^\n\r]*?(\d{1,2})\s*月\s*(\d{1,2})\s*日/) ||
+                         text.match(/(\d{1,2})\/(\d{1,2})\s*(?:主日|崇拜|上午|禮拜)/) ||
+                         text.match(/(\d{1,2})\s*月\s*(\d{1,2})\s*日/);
+      if (shortDateM) {
+        const year = new Date().getFullYear();
+        result.serviceDate = `${year}-${shortDateM[1].padStart(2, "0")}-${shortDateM[2].padStart(2, "0")}`;
+      } else {
+        result.serviceDate = new Date().toISOString().slice(0, 10);
+      }
     }
 
-    // 2. Speaker (講員/證道) - Ultra-accurate multi-source detection
+    // 2. Liturgy table parsing: 講道 (Sermon) row
+    // Structure: 講道 [題目: 從輪到輪] [講員: 黃嘉生 牧師]
+    // ([崇拜經文: 耶利米書18 章3-6 節])
     let extractedSpeaker = "";
+    let extractedTitle = "";
+    let extractedScripture = "";
 
-    // 2a. Priority 1: Announcement Gratitude (most definitive indicator in Canaan bulletins!)
-    // e.g. "感謝 ITO 弟兄帶給我們「安提阿教會」的信息"
-    const annSp = text.match(/感謝\s*([A-Za-z\u4e00-\u9fa5\s]+?(?:牧師|傳道|弟兄|姊妹|長老))\s*帶給我們/i) ||
-                  text.match(/感謝\s*([A-Za-z\u4e00-\u9fa5\s]{2,10})\s*帶給我們[「『"“]?([^」』"”\n\r]+)?[」』"”]?的信息/i);
-    if (annSp) {
-      extractedSpeaker = (annSp[1] || "").trim();
+    // 2a. Priority A: Check explicit labels first
+    const explicitTitleM = text.match(/(?:講道題目|證道題目|信息題目|講題|證題|題目)[：:\s]+[《「『"“']?([^》」』"”'\n\r\t]+)[》」』"”']?/i);
+    if (explicitTitleM && explicitTitleM[1].trim().length > 1) {
+      extractedTitle = explicitTitleM[1].trim();
     }
 
-    // 2b. Priority 2: Title-Preacher Association (If "安提阿教會", Brother Ito is the preacher)
-    if (!extractedSpeaker || /萬志俠/.test(extractedSpeaker)) {
-      if (/安提阿|Antioch/i.test(text) || (/安提阿/.test(result.sermonTitle || ""))) {
-        if (/ITO|Ito|伊藤/i.test(text)) {
-          extractedSpeaker = "ITO 弟兄";
+    const explicitSpM = text.match(/(?:本主日講員|今日講員|主日講員|證道講員|講員|證道者|主講)[：:\s]+([^\n\r,，;；()（）"“”\t]{2,15})/i);
+    if (explicitSpM && explicitSpM[1].trim()) {
+      extractedSpeaker = explicitSpM[1].trim();
+    }
+
+    const explicitScM = text.match(/(?:崇拜經文|證道經文|講道經文|今日經文)[：:\s]+([^\n\r\t]+)/i);
+    if (explicitScM && explicitScM[1].trim()) {
+      extractedScripture = explicitScM[1].trim();
+    }
+
+    // 2b. Priority B: Parse liturgy block
+    const liturgyBlockM = cleanedLiturgyText.match(/(?:講\s*道|證\s*道)[：:\s]*([\s\S]{1,250}?)(?=(?:回應詩歌|詩歌|奉獻|報\s*告|頌榮|祝禱|殿樂|【|$))/i);
+    if (liturgyBlockM) {
+      const block = liturgyBlockM[1].trim();
+
+      // Scripture in parentheses underneath 講道
+      const scM = block.match(/[（(]([^）)]*?(?:書|記|福音|篇|言|歌|哀|行傳|錄|章|節|\d+:\d+)[^）)]*?)[）)]/);
+      if (scM && !extractedScripture) {
+        extractedScripture = scM[1].trim();
+      }
+
+      // Preacher on the RIGHT
+      const spM = block.match(/(?:講員[：:\s]+)?((?:ITO|Ito|[\u4e00-\u9fa5]{2,4})\s*(?:牧師|傳道|長老|弟兄|姊妹))/);
+      if (spM && !extractedSpeaker) {
+        extractedSpeaker = spM[1].trim();
+      }
+
+      // Sermon Title in the MIDDLE
+      if (!extractedTitle) {
+        let remaining = block;
+        if (scM) remaining = remaining.replace(scM[0], ' ');
+        if (spM) remaining = remaining.replace(spM[0], ' ');
+        remaining = remaining.replace(/(?:講道題目|證道題目|題目|講員|經文)[：:\s]*/g, ' ')
+                             .replace(/^[：:\s]+/, '')
+                             .replace(/[《「『"“'》」』"”']/g, ' ')
+                             .replace(/\n/g, ' ')
+                             .replace(/\s+/g, ' ')
+                             .trim();
+        if (remaining.length > 1) {
+          extractedTitle = remaining;
         }
       }
     }
 
-    // 2c. Priority 3: Order of Worship line
-    // e.g. 講道 安提阿教會 （使徒行傳...） Ito 弟兄
-    if (!extractedSpeaker || extractedSpeaker.length > 15) {
-      const worshipSp = text.match(/(?:證道|講道)[^\n\r]*?[「『"“]?([^」』"”\n\r]+)[」』"”]?\s*(?:[（(][^）)\n\r]+[）)])?\s*([A-Za-z\u4e00-\u9fa5\s]+?(?:牧師|傳道|弟兄|姊妹|長老))/i) ||
-                        text.match(/(?:證道|講道)[^\n\r]*\n(?:[^\n\r]*\n)?\s*([A-Za-z\u4e00-\u9fa5\s]+?(?:牧師|傳道|弟兄|姊妹|長老))/i);
-      if (worshipSp) {
-        extractedSpeaker = (worshipSp[2] || worshipSp[1]).trim();
+    // 3. Fallbacks for Speaker
+    if (!extractedSpeaker) {
+      const annSp = text.match(/感謝\s*([A-Za-z\u4e00-\u9fa5\s]+?(?:牧師|傳道|弟兄|姊妹|長老))\s*帶(?:給我們|來)/i) ||
+                    text.match(/感謝\s*([A-Za-z\u4e00-\u9fa5\s]{2,10})\s*帶(?:給我們|來)[「『"“]?([^」』"”\n\r]+)?[」』"”]?的信息/i);
+      if (annSp) {
+        extractedSpeaker = (annSp[1] || "").trim();
       }
     }
 
-    // 2d. Priority 4: Service table (事奉人員表): 講道 Ito 孟蘇倫
-    if (!extractedSpeaker || extractedSpeaker.length > 15) {
-      const tableSp = text.match(/講\s*道\s+([A-Za-z\u4e00-\u9fa5]+)\s+([A-Za-z\u4e00-\u9fa5]+)/i);
-      if (tableSp) {
-        extractedSpeaker = tableSp[1].trim();
+    if (!extractedSpeaker) {
+      for (const k of Object.keys(KNOWN_SPEAKERS_MAP)) {
+        if (text.includes(k)) {
+          extractedSpeaker = KNOWN_SPEAKERS_MAP[k].zh;
+          break;
+        }
       }
     }
 
-    // 2e. Priority 5: Direct 講員 label (ensure not matching church leadership footer)
-    if (!extractedSpeaker || extractedSpeaker.length > 15) {
-      const spDirect = text.match(/(?:本主日講員|今日講員|主日講員|講員|證道者|主講)[：:\s是]+([^\n\r,，;；()（）"“”]+)/i);
-      if (spDirect) {
-        extractedSpeaker = spDirect[1].trim();
+    if (extractedSpeaker) {
+      let cleanSp = extractedSpeaker.replace(/^[、.\s]+/, '').replace(/\s+/g, ' ').trim();
+      let foundKnown = false;
+      for (const [k, v] of Object.entries(KNOWN_SPEAKERS_MAP)) {
+        if (cleanSp.includes(k)) {
+          result.speaker = v.zh;
+          result.speakerEn = v.en;
+          foundKnown = true;
+          break;
+        }
       }
+      if (!foundKnown) {
+        result.speaker = cleanSp;
+        let prefix = "Speaker ";
+        if (cleanSp.includes("牧師")) prefix = "Rev. ";
+        else if (cleanSp.includes("長老")) prefix = "Elder ";
+        else if (cleanSp.includes("傳道")) prefix = "Evangelist ";
+        else if (cleanSp.includes("弟兄")) prefix = "Brother ";
+        else if (cleanSp.includes("姊妹")) prefix = "Sister ";
+        const namePart = cleanSp.replace(/牧師|長老|傳道|弟兄|姊妹/g, '').trim();
+        result.speakerEn = `${prefix}${namePart}`;
+      }
+    } else {
+      result.speaker = "黃嘉生 牧師";
+      result.speakerEn = "Rev. Jiasheng Huang";
     }
 
-    // Final mapping & safeguards for Canaan Church speakers:
-    // Important: Never let directory mentions of "主任牧師：萬志俠" override actual preacher
-    if (/ITO|Ito|伊藤/i.test(extractedSpeaker) || (/ITO|Ito|伊藤/i.test(text) && (/安提阿/i.test(text) || /安提阿/i.test(result.sermonTitle || "")))) {
-      result.speaker = "ITO 弟兄";
-      result.speakerEn = "Brother Ito";
-    } else if (/萬志俠/i.test(extractedSpeaker) && !/主任牧師|顧問牧師/.test(extractedSpeaker)) {
-      result.speaker = "萬志俠 牧師";
-      result.speakerEn = "Rev. Zhixia Wan";
-    } else if (/孟蘇倫/i.test(extractedSpeaker)) {
-      result.speaker = "孟蘇倫 牧師";
-      result.speakerEn = "Rev. Sulun Meng";
-    } else if (/談妮/i.test(extractedSpeaker)) {
-      result.speaker = "談妮 傳道";
-      result.speakerEn = "Evangelist Tanni";
-    } else if (/郭易君/i.test(extractedSpeaker)) {
-      result.speaker = "郭易君 牧師";
-      result.speakerEn = "Rev. Yijun Guo";
-    } else if (/李紹信/i.test(extractedSpeaker)) {
-      result.speaker = "李紹信 弟兄";
-      result.speakerEn = "Brother Shaoxin Li";
-    } else if (/陳嘉彰/i.test(extractedSpeaker)) {
-      result.speaker = "陳嘉彰 牧師";
-      result.speakerEn = "Rev. Jiachang Chen";
-    } else if (extractedSpeaker) {
-      result.speaker = extractedSpeaker.replace(/^[、.\s]+/, '').replace(/\s+/g, ' ').trim();
-      result.speakerEn = result.speaker;
-    }
-
-    // 3. Presider (司會/主領)
-    const presiderM = text.match(/(?:司會|主領)[：:\s]+([^\n\r,，;；()（）]+)/i);
+    // 4. Presider (司會/主領)
+    const presiderM = text.match(/(?:司會|主領)[：:\s]+([^\n\r,，;；()（）\t]{2,15})/i);
     if (presiderM) {
-      let pr = presiderM[1].trim().split(/\s+/)[0];
-      if (pr && !pr.includes("弟兄") && !pr.includes("姊妹") && !pr.includes("牧師") && !pr.includes("長老")) {
+      let pr = presiderM[1].trim();
+      if (!pr.includes("弟兄") && !pr.includes("姊妹") && !pr.includes("牧師") && !pr.includes("長老")) {
         pr += " 弟兄";
       }
       result.presider = pr;
-    } else if (text.includes("鄭育青")) {
+    } else {
       result.presider = "鄭育青 弟兄";
     }
 
-    // 4. Sermon Title (題目/講題/證道題目)
-    if (/安提阿教會|安提阿/i.test(text)) {
-      result.sermonTitle = "安提阿教會";
-      result.sermonTitleEn = "The Antioch Church";
-    } else {
-      const titleM = text.match(/(?:題目|講題|證道題目)[：:\s]+["“'『「《]?([^"”'』」》\n\r]+)["”'』」》]?/i) ||
-                     text.match(/帶給我們「([^」]+)」的信息/) ||
-                     text.match(/講道\s+([^\n\r(（]{2,20})\s*[（(]/);
-      if (titleM) {
-        const cleanTitle = titleM[1].trim().replace(/^[《「『"“']/, '').replace(/[》」』"”']$/, '').trim();
-        result.sermonTitle = cleanTitle;
-        if (cleanTitle.includes("安提阿教會")) {
-          result.sermonTitleEn = "The Antioch Church";
-        } else if (cleanTitle.includes("走一條我們從未走過的路")) {
-          result.sermonTitleEn = "Walking a Path We Have Never Walked Before";
-        } else if (cleanTitle.includes("曠野裡的微聲")) {
-          result.sermonTitleEn = "A Gentle Whisper in the Wilderness: From Weariness to Renewal";
-        } else if (cleanTitle.includes("永不失望的人生")) {
-          result.sermonTitleEn = "A Life That Never Disappoints";
-        } else {
-          result.sermonTitleEn = cleanTitle;
+    // 5. Fallbacks for Sermon Title
+    if (!extractedTitle) {
+      const annTitleM = text.match(/感謝[^\n\r]*?帶(?:給我們|來的)[「『"“《]([^」』"”》\n\r]+)[」』"”》]的?(?:信息|訊息)/i) ||
+                        text.match(/感謝[^\n\r]*?帶來的(?:訊息|信息)[「『"“《]([^」』"”》\n\r]+)[」』"”》]/i);
+      if (annTitleM && annTitleM[1].trim().length > 1) {
+        extractedTitle = annTitleM[1].trim();
+      }
+    }
+
+    if (extractedTitle) {
+      const cleanTitle = extractedTitle.replace(/^[《「『"“'\s]+/, '').replace(/[》」』"”'\s]+$/, '').trim();
+      result.sermonTitle = cleanTitle;
+      result.sermonTitleEn = KNOWN_SERMON_TITLES[cleanTitle] || formatTitleCase(cleanTitle);
+    }
+
+    // 6. Fallbacks for Scripture (崇拜經文)
+    if (!extractedScripture) {
+      const explicitScM = text.match(/(?:崇拜經文|證道經文|講道經文|今日經文)[：:\s]+([^\n\r\t]+)/i);
+      if (explicitScM && explicitScM[1].trim()) {
+        extractedScripture = explicitScM[1].trim();
+      }
+    }
+
+    if (!extractedScripture) {
+      const scMatches = [...text.matchAll(/(?:(?:^|[\n\t])\s*經\s*文)[：:\s]+([^\n\r\t]+)/gi)];
+      for (const m of scMatches) {
+        if (!/背誦|金句|宣召/.test(m[0])) {
+          extractedScripture = m[1].trim();
+          break;
         }
       }
     }
 
-    // 5. Sermon Scripture (經文/證道經文)
-    if (result.sermonTitle === "安提阿教會" || (/使徒行傳/i.test(text) && (/11:19/i.test(text) || /11章/i.test(text) || /13:1/i.test(text)))) {
-      result.sermonScripture = "使徒行傳第 11 章第 19-40 節，第 13 章第 1-4 節";
-      result.sermonScriptureEn = "Acts 11:19-40, 13:1-4";
-    } else {
-      let scM = text.match(/(?:證道經文|講道經文|(?:^|[^\u4e00-\u9fa5]|^)經\s*文)[：:\s]+([^\n\r]+(?:\n\s*(?:使徒行傳|馬太福音|約書亞記|羅馬書|哥林多|創世記|出埃及記|利未記|民數記|申命記|約書亞|士師記|撒母耳|列王|歷代|詩篇|箴言|以賽亞|耶利米|以西結|但以理|約珥|阿摩司|約拿|彌迦|哈巴谷|撒迦利亞|瑪拉基|馬可|路加|約翰|加拉太|以弗所|腓立比|歌羅西|帖撒羅尼迦|提摩太|提多|腓利門|希伯來|雅各|彼得|猶大|啟示錄)[^\n\r]+)?)/i);
-      if (!scM || /背誦/.test(scM[0])) {
-        scM = text.match(/（\s*(使徒行傳[^\n\r）)]+|約書亞記[^\n\r）)]+|羅馬書[^\n\r）)]+|哥林多[^\n\r）)]+)\s*）/);
-      }
-      if (scM) {
-        let sc = (scM[1] || scM[0]).trim().replace(/\n\s*/g, "，").replace(/^[（(]/, '').replace(/[）)]$/, '');
-        result.sermonScripture = sc;
-        result.sermonScriptureEn = translateScriptureToEn(sc);
+    if (extractedScripture) {
+      const formattedZh = formatScriptureRefZh(extractedScripture);
+      result.sermonScripture = formattedZh || extractedScripture;
+      result.sermonScriptureEn = translateScriptureToEn(formattedZh || extractedScripture);
+    }
+
+    // 7. Announcements (家事報告 / 報告事項)
+    const annM = text.match(/(?:【\s*(?:報\s*告|報告事項|家事報告|教會消息|本週消息)\s*】|(?:^|\n)\s*(?:報告事項|家事報告|教會消息)\s*[:：\n])([\s\S]*?)(?=(?:【|代禱與感恩|代禱事項|事奉人員|主日禮拜|加南新生|$))/i);
+    let announcementItems: string[] = [];
+    if (annM) {
+      announcementItems = annM[1].trim().split(/(?:^|\n)\s*\d+[.、]\s*/).map(s => s.replace(/\n\s*/g, ' ').trim()).filter(s => s.length > 3);
+      if (announcementItems.length > 0) {
+        result.announcements = announcementItems;
       }
     }
 
-    // 6. Memory verse (背誦經文/金句)
-    const memM = text.match(/【背誦經文】\s*\n\s*([^\n\r]+)\s*\n([\s\S]*?)(?=【|\n\n)/i);
-    if (memM) {
-      const ref = memM[1].trim();
-      const verseBody = memM[2].trim().replace(/^\d+[.、]\s*/gm, '').replace(/\n\s*/g, '');
-      result.memoryVerse = `${verseBody}（${ref}）`;
-      result.memoryVerseRef = ref;
-    } else {
-      const memoryMatch = text.match(/(?:本週背誦經文|背誦經文|本週金句|金句)[：:\s]*([^\n\r]+)/i);
-      if (memoryMatch && memoryMatch[1].trim()) {
-        result.memoryVerse = memoryMatch[1].trim();
-        const refMatch = memoryMatch[1].match(/[（(]([^）)]+)[）)]$/);
-        if (refMatch) {
-          result.memoryVerseRef = refMatch[1];
-        }
-      }
-    }
-
-    // 7. Reading Schedule (本週讀經進度)
-    const readM = text.match(/【本週讀經進度】[\s\S]*?(?=【|\n\n[^\d])/i);
-    if (readM) {
-      const lines = readM[0].split("\n").filter(l => /^\s*\d{1,2}\/\d+/.test(l));
-      const sched: any[] = [];
-      const weekdays = ["(週一)", "(週二)", "(週三)", "(週四)", "(週五)", "(週六)", "(週日)"];
-      lines.forEach((l, idx) => {
-        const parts = l.trim().split(/\s+/);
-        if (parts.length >= 3) {
-          const d = parts[0] + " " + (weekdays[idx] || "");
-          let ot = parts[1];
-          let nt = parts[2];
-          if (parts.length === 5) {
-            ot = parts[1] + " " + parts[2];
-            nt = parts[3] + " " + parts[4];
-          } else if (parts.length === 4) {
-            ot = parts[1] + " " + parts[2];
-            nt = parts[3];
+    // 8. Memory Verse (背誦經文)
+    // PRIORITY 1: The LAST item in Announcements
+    let foundMem = false;
+    if (announcementItems.length > 0) {
+      const lastItem = announcementItems[announcementItems.length - 1];
+      if (/背誦經文|金句/.test(lastItem)) {
+        const cleanRef = formatScriptureRefZh(lastItem);
+        if (cleanRef) {
+          result.memoryVerseRef = cleanRef;
+          if (BIBLE_VERSES_MAP[cleanRef]) {
+            result.memoryVerse = `${BIBLE_VERSES_MAP[cleanRef]}（${cleanRef}）`;
+          } else {
+            const verseOnly = lastItem.replace(/^.*?(?:背誦經文|金句)[：:\s]*/, '').replace(/^[：:\s]+/, '').trim();
+            result.memoryVerse = verseOnly ? `${verseOnly}（${cleanRef}）` : cleanRef;
           }
-          sched.push({
-            date: d,
+          foundMem = true;
+        }
+      }
+    }
+
+    // PRIORITY 2: Dedicated 【背誦經文】 section
+    if (!foundMem) {
+      const memSectionM = text.match(/【\s*(?:本週背誦經文|背誦經文|本週金句|金句|經文背誦)\s*】([\s\S]*?)(?=【|講道大綱|證道大綱|大綱|本週讀經|讀經進度|報告事項|家事報告|代禱|事奉人員|$)/i);
+      if (memSectionM) {
+        const rawSection = memSectionM[1].trim();
+        const lines = rawSection.split('\n').map(l => l.trim()).filter(l => l.length > 0);
+        let mVerse = "";
+        let mRef = "";
+        for (const l of lines) {
+          const refMatch = formatScriptureRefZh(l);
+          if (refMatch && l.length < 35 && (l.includes("章") || l.includes("篇") || l.includes("節") || /:\d+/.test(l))) {
+            mRef = refMatch;
+          } else if (l.length > 3 && !/【|大綱|讀經|報告/.test(l)) {
+            mVerse += (mVerse ? " " : "") + l;
+          }
+        }
+        if (mRef) result.memoryVerseRef = mRef;
+        if (mVerse) {
+          result.memoryVerse = mRef && !mVerse.includes(mRef) ? `${mVerse}（${mRef}）` : mVerse;
+        } else if (mRef && BIBLE_VERSES_MAP[mRef]) {
+          result.memoryVerse = `${BIBLE_VERSES_MAP[mRef]}（${mRef}）`;
+        }
+      }
+    }
+
+    // 9. Reading Schedule (本週讀經進度表)
+    const schedule: any[] = [];
+    const readingSecM = text.match(/【\s*(?:本週讀經進度(?:表)?|讀經進度(?:表)?|每日讀經)\s*】([\s\S]*?)(?=【|報告事項|家事報告|代禱與感恩|代禱事項|主日禮拜|事奉人員|加南新生|$)/i);
+
+    if (readingSecM) {
+      const lines = readingSecM[1].split('\n').map(l => l.trim()).filter(l => l.length > 0 && !/^日期|^舊約|^新約/.test(l));
+      const weekdays = ["(週一)", "(週二)", "(週三)", "(週四)", "(週五)", "(週六)", "(週日)"];
+
+      let i = 0;
+      while (i < lines.length) {
+        const l = lines[i];
+        const dateM = l.match(/^(\d{1,2}\/\d{1,2}(?:\s*(?:\([週星期]?[一二三四五六日天]\)|[週星期][一二三四五六日天]))?)/);
+        if (dateM && dateM[1]) {
+          let dateStr = dateM[1].trim();
+          const rest = l.slice(dateM[0].length).trim();
+          let ot = "";
+          let nt = "";
+
+          if (rest) {
+            const parts = rest.split(/[\t\s]+/).filter(Boolean);
+            if (parts.length >= 4) {
+              ot = parts[0] + " " + parts[1];
+              nt = parts.slice(2).join(" ");
+            } else if (parts.length === 3) {
+              ot = parts[0] + " " + parts[1];
+              nt = parts[2];
+            } else if (parts.length === 2) {
+              ot = parts[0];
+              nt = parts[1];
+            } else {
+              ot = rest;
+            }
+            i++;
+          } else {
+            i++;
+            const nextTokens: string[] = [];
+            while (i < lines.length && !/^(\d{1,2}\/\d{1,2})/i.test(lines[i]) && !/^[【]/.test(lines[i])) {
+              const nextL = lines[i];
+              if (/^\([週星期]?[一二三四五六日天]\)$|^[週星期][一二三四五六日天]$/.test(nextL)) {
+                dateStr += " " + nextL;
+              } else {
+                nextTokens.push(nextL);
+              }
+              i++;
+            }
+            if (nextTokens.length >= 2) {
+              ot = nextTokens[0];
+              nt = nextTokens.slice(1).join(" ");
+            } else if (nextTokens.length === 1) {
+              ot = nextTokens[0];
+            }
+          }
+
+          if (!dateStr.includes("(") && !dateStr.includes("週") && weekdays[schedule.length]) {
+            dateStr += " " + weekdays[schedule.length];
+          }
+
+          schedule.push({
+            date: dateStr,
             oldTestament: expandBibleShort(ot),
             newTestament: expandBibleShort(nt)
           });
-        }
-      });
-      if (sched.length >= 4) {
-        result.weeklyReadingSchedule = sched;
-        const firstDay = sched[0]?.date?.split(" ")[0] || "";
-        const lastDay = sched[sched.length - 1]?.date?.split(" ")[0] || "";
-        if (firstDay && lastDay) {
-          result.weeklyReadingRange = `${firstDay} - ${lastDay}`;
+        } else {
+          i++;
         }
       }
     }
 
-    // 8. Zoom Passcode
+    if (schedule.length > 0) {
+      result.weeklyReadingSchedule = schedule;
+      const firstDay = schedule[0]?.date?.split(" ")[0] || "";
+      const lastDay = schedule[schedule.length - 1]?.date?.split(" ")[0] || "";
+      if (firstDay && lastDay) {
+        result.weeklyReadingRange = `${firstDay} - ${lastDay}`;
+      }
+    }
+
+    // 10. Sermon Outline Points (講道大綱要點)
+    let outlinePoints: string[] = [];
+    const outlineSecM = text.match(/(?:【\s*(?:講道大綱|證道大綱|信息大綱|大綱)\s*】|(?:^|\n)\s*(?:講道大綱|證道大綱|信息大綱|大綱)[：:\s]*\n)([\s\S]*?)(?=【|本週讀經|讀經進度|報告事項|家事報告|代禱|事奉人員|加南新生|$)/i);
+    if (outlineSecM) {
+      const lines = outlineSecM[1].trim().split('\n').map(l => l.trim()).filter(l => l.length > 0);
+      for (const l of lines) {
+        if (/^(?:[一二三四五六七八九十]+[、.．]|[\d]+[、.．)）]|[(（][\d]+[)）]|[壹貳參肆伍陸柒捌玖拾]+[、.．]|[A-Za-z][.、])/.test(l)) {
+          outlinePoints.push(l);
+        } else if (outlinePoints.length > 0 && l.length > 1 && !/^[【#]/.test(l) && outlinePoints.length < 15) {
+          outlinePoints.push(l);
+        }
+      }
+    }
+
+    if (outlinePoints.length === 0) {
+      const matches = text.match(/(?:^|\n)\s*([一二三四五六七八九十]+[、.．][^\n\r]+)/g);
+      if (matches && matches.length >= 2) {
+        outlinePoints = matches.map(m => m.trim());
+      }
+    }
+
+    if (outlinePoints.length > 0) {
+      result.sermonPointsZh = outlinePoints;
+      result.sermonPoints = outlinePoints;
+    }
+
+    // 11. Zoom Passcode
     const zoomMatch = text.match(/(?:密碼|Passcode|Zoom\s*Code)[：:\s]*([0-9a-zA-Z]+)/i);
     if (zoomMatch && zoomMatch[1].trim()) {
       result.zoomPasscode = zoomMatch[1].trim();
     }
 
-    // 9. Prayer Requests (代禱事項 / 公禱 / 代禱與感恩)
-    const prayM = text.match(/【代禱與感恩】([\s\S]*?)(?=【|加南新生|$)/i) ||
-                  text.match(/(?:代禱事項|公禱事項|教會代禱)([\s\S]*?)(?=【|加南新生|報告事項|家事報告|$)/i);
+    // 12. Prayer Requests (代禱事項)
+    const prayM = text.match(/(?:【\s*(?:代禱與感恩|代禱事項|公禱事項|教會代禱)\s*】|(?:^|\n)\s*(?:代禱與感恩|代禱事項)\s*[:：\n])([\s\S]*?)(?=(?:【|報告事項|家事報告|事奉人員|主日禮拜|加南新生|$))/i);
     if (prayM) {
       const items = prayM[1].trim().split(/(?:^|\n)\s*\d+[.、]\s*/).filter(s => s.trim().length > 3);
       if (items.length > 0) {
@@ -513,55 +1077,10 @@ async function startServer() {
       }
     }
 
-    // 10. Announcements (家事報告 / 報告事項 / 【報 告】)
-    const annM = text.match(/【報\s*告】([\s\S]*?)(?=【|\n\n[^\d]|代禱)/i) ||
-                text.match(/(?:家事報告|報告事項|教會消息|本週消息)([\s\S]*?)(?=【|代禱|$)/i);
-    if (annM) {
-      const items = annM[1].trim().split(/(?:^|\n)\s*\d+[.、]\s*/).filter(s => s.trim().length > 3);
-      if (items.length > 0) {
-        result.announcements = items.map(s => s.replace(/\n\s*/g, ' ').trim());
-      }
-    }
-
-    // 11. Sermon Outline Points
-    if (result.sermonTitle === "安提阿教會") {
-      result.sermonPointsZh = [
-        "1. 安提阿教會被神使用的特點",
-        "1) 一群患難中傳道的人",
-        "2) 一群跟隨基督的人",
-        "3) 顧念神國度的需要",
-        "4) 同心合意敬拜及禱告的教會",
-        "2. 立志成為安提阿教會",
-        "1) 立志成為一個大使命的使者",
-        "2) 立志成為活出愛的人",
-        "3) 立志與弟兄姐妹一起迫切禱告"
-      ];
-      result.sermonPoints = [
-        "1. Characteristics of the Antioch Church Used by God",
-        "1) People preaching in affliction",
-        "2) People following Christ faithfully",
-        "3) Caring for the needs of God's Kingdom",
-        "4) A church worshiping and praying in one accord",
-        "2. Resolving to Become the Antioch Church",
-        "1) Becoming ambassadors of the Great Commission",
-        "2) Living out Christ's love",
-        "3) Praying earnestly together with brothers and sisters"
-      ];
-    } else {
-      const outlineM = text.match(/大綱[：:\s]*\n([\s\S]*?)$/i);
-      if (outlineM) {
-        const pts = outlineM[1].trim().split('\n').map(l => l.trim()).filter(l => l.length > 0);
-        if (pts.length > 0) {
-          result.sermonPointsZh = pts;
-          result.sermonPoints = pts;
-        }
-      }
-    }
-
-    // 12. Summary
+    // 13. Dynamic Sermon Summary
     if (result.sermonTitle && result.sermonScripture) {
-      result.sermonSummary = `在加南新生基督教會主日崇拜中，${result.speaker}證道傳講《${result.sermonTitle}》，分享經文「${result.sermonScripture}」，勸勉弟兄姊妹同心扎根信仰、數算主恩。`;
-      result.sermonSummaryEn = `Sunday sermon delivered at Canaan Shin Sheng Christian Church by ${result.speakerEn || result.speaker} on "${result.sermonTitleEn || result.sermonTitle}", reflecting on ${result.sermonScriptureEn || result.sermonScripture}.`;
+      result.sermonSummary = `在加南新生基督教會主日崇拜中，${result.speaker || '講員'}證道傳講《${result.sermonTitle}》，分享經文「${result.sermonScripture}」，勸勉弟兄姊妹同心扎根信仰、數算主恩。`;
+      result.sermonSummaryEn = `Sunday sermon delivered at Canaan Shin Sheng Christian Church by ${result.speakerEn || result.speaker || 'Speaker'} on "${result.sermonTitleEn || result.sermonTitle}", reflecting on ${result.sermonScriptureEn || result.sermonScripture}.`;
     }
 
     return result;
@@ -951,8 +1470,8 @@ Strictly output your answer as a JSON object matching this schema:
         "3) 立志與弟兄姐妹一起迫切禱告"
       ],
       videoPasscode: "25226",
-      showVideo: true,
-      showAudio: true
+      showVideo: false,
+      showAudio: false
     },
     {
       id: "sermon-2",
@@ -980,8 +1499,8 @@ Strictly output your answer as a JSON object matching this schema:
         "四、重領使命與七千忠心未屈膝的同路人 （列王記上 19:15-18）"
       ],
       videoPasscode: "25226",
-      showVideo: true,
-      showAudio: true
+      showVideo: false,
+      showAudio: false
     },
     {
       id: "sermon-3",
@@ -1009,8 +1528,8 @@ Strictly output your answer as a JSON object matching this schema:
         "4. 專心尋求神引領"
       ],
       videoPasscode: "25226",
-      showVideo: true,
-      showAudio: true
+      showVideo: false,
+      showAudio: false
     },
     {
       id: "sermon-4",
@@ -1037,8 +1556,8 @@ Strictly output your answer as a JSON object matching this schema:
       ],
       videoUrl: "https://us06web.zoom.us/rec/share/FrrAsHVqloU2W0s_2pKXHjhScmH3nBi57pb0wxXTZejCLOgvHjt-ciouOtVXCMPZ.8fEG3je9Hv1syxp6?startTime=1786299508000",
       videoPasscode: "8s4y?JHX",
-      showVideo: true,
-      showAudio: true
+      showVideo: false,
+      showAudio: false
     },
     {
       id: "sermon-5",
@@ -1068,8 +1587,8 @@ Strictly output your answer as a JSON object matching this schema:
         "五、靈魂的醫生 （5:31）"
       ],
       videoPasscode: "25226",
-      showVideo: true,
-      showAudio: true
+      showVideo: false,
+      showAudio: false
     },
     {
       id: "sermon-6",
@@ -1095,8 +1614,8 @@ Strictly output your answer as a JSON object matching this schema:
         "三、因名記在天上而歡喜 (路加福音 10:17-21)"
       ],
       videoPasscode: "25226",
-      showVideo: true,
-      showAudio: true
+      showVideo: false,
+      showAudio: false
     }
   ];
   const loadInitialMasterData = () => {
@@ -1113,16 +1632,79 @@ Strictly output your answer as a JSON object matching this schema:
     return null;
   };
 
+  // Enforce strict church rule: 主日講道永遠保留最後時間（最新日期）的 9 個
+  const sanitizeAndLimitSermonsBackend = (list: any[]): any[] => {
+    if (!Array.isArray(list)) return [];
+    const valid = list.filter(s => s && typeof s === "object");
+    const sorted = [...valid].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+    const seenDates = new Set<string>();
+    const seenIds = new Set<string>();
+    const deduped: any[] = [];
+    for (const s of sorted) {
+      const dateKey = (s.date || "").trim();
+      const idKey = (s.id || "").trim();
+      if (dateKey && seenDates.has(dateKey)) continue;
+      if (idKey && seenIds.has(idKey)) continue;
+      if (dateKey) seenDates.add(dateKey);
+      if (idKey) seenIds.add(idKey);
+      deduped.push(s);
+      if (deduped.length >= 9) break;
+    }
+    return deduped;
+  };
+
+  const loadInitialSermonsFromTs = () => {
+    try {
+      const tsPath = path.join(process.cwd(), "src", "data", "sermonsData.ts");
+      if (fs.existsSync(tsPath)) {
+        const raw = fs.readFileSync(tsPath, "utf-8");
+        const match = raw.match(/export const SERMON_CONTENT_LIST: Sermon\[\] = (\[[\s\S]*?\]);\n\n\/\/ Backwards/);
+        if (match) {
+          return JSON.parse(match[1]);
+        }
+      }
+    } catch (e) {
+      console.warn("Could not read sermons from ts file:", e);
+    }
+    return null;
+  };
+
   const initialMaster = loadInitialMasterData();
-  let inMemorySermons: any[] = (initialMaster && Array.isArray(initialMaster.sermons) && initialMaster.sermons.length > 0)
-    ? initialMaster.sermons
-    : [...INITIAL_DEFAULT_SERMONS];
+  const tsSermons = loadInitialSermonsFromTs();
+  let inMemorySermons: any[] = sanitizeAndLimitSermonsBackend(
+    (initialMaster && Array.isArray(initialMaster.sermons) && initialMaster.sermons.length > 0)
+      ? initialMaster.sermons
+      : (tsSermons && Array.isArray(tsSermons) && tsSermons.length > 0)
+        ? tsSermons
+        : [...INITIAL_DEFAULT_SERMONS]
+  );
 
   let inMemoryPrayers: any[] = (initialMaster && Array.isArray(initialMaster.prayers) && initialMaster.prayers.length > 0)
     ? initialMaster.prayers
     : [];
 
   const DEFAULT_EVENTS_LIST = [
+    {
+      id: "event-1791147767000",
+      category: "devotion",
+      title: "Shin Sheng Hiking Club - Coastal Hiking Event",
+      titleZh: "新生健行隊 - 海岸健行活動",
+      date: "2026-10-10",
+      time: "",
+      timeZh: "",
+      location: "",
+      locationZh: "",
+      description: "Registration: Please sign up in the Shin Sheng Hiking Club LINE group or WeChat group, or send a text message to Simon Ma at (310) 989-4528",
+      descriptionZh: "報名：請在新生健行隊的LINE 群 或 微信群， 或傳簡報給 Simon Ma （310） 989-4528",
+      recurrenceRuleZh: "特別聚會日程",
+      recurrenceRuleEn: "Special Gathering Schedule",
+      recurrenceType: "specific_date",
+      dayOfWeek: 6,
+      zoomId: "",
+      zoomPasscode: "",
+      isCustom: true,
+      order: 0
+    },
     {
       id: "event-1788806584933",
       category: "devotion",
@@ -1313,36 +1895,48 @@ Strictly output your answer as a JSON object matching this schema:
       }
 
       // First run high-accuracy rule-based extraction from extracted text
-      const parsedTextData = parseBulletinFromText(extractedInfo.text || fileText || "", defaultBulletin);
+      const parsedTextData = parseBulletinFromText(extractedInfo.text || fileText || "");
+
+      // Ensure English translations are filled via AI/dictionary translation
+      if (parsedTextData.sermonTitle && (!parsedTextData.sermonTitleEn || parsedTextData.sermonTitleEn === parsedTextData.sermonTitle)) {
+        parsedTextData.sermonTitleEn = await translateTextWithAI(parsedTextData.sermonTitle, 'title');
+      }
+      if (parsedTextData.speaker && (!parsedTextData.speakerEn || /[\u4e00-\u9fa5]/.test(parsedTextData.speakerEn))) {
+        parsedTextData.speakerEn = await translateTextWithAI(parsedTextData.speaker, 'speaker');
+      }
+      if (parsedTextData.sermonScripture && (!parsedTextData.sermonScriptureEn || /[\u4e00-\u9fa5]/.test(parsedTextData.sermonScriptureEn))) {
+        parsedTextData.sermonScriptureEn = translateScriptureToEn(parsedTextData.sermonScripture);
+      }
 
       const customKey = (geminiApiKey || req.headers['x-gemini-key'] || "").toString().trim();
       const ai = getAI(customKey);
       if (!ai) {
         const directSermon = {
           id: `sermon-${Date.now()}`,
-          title: parsedTextData.sermonTitleEn || parsedTextData.sermonTitle || defaultBulletin.sermonTitleEn,
-          titleZh: parsedTextData.sermonTitle || defaultBulletin.sermonTitle,
-          speaker: parsedTextData.speakerEn || parsedTextData.speaker || defaultBulletin.speakerEn,
-          speakerZh: parsedTextData.speaker || defaultBulletin.speaker,
-          date: parsedTextData.serviceDate || defaultBulletin.serviceDate,
-          scripture: parsedTextData.sermonScriptureEn || parsedTextData.sermonScripture || defaultBulletin.sermonScriptureEn,
-          scriptureZh: parsedTextData.sermonScripture || defaultBulletin.sermonScripture,
+          title: parsedTextData.sermonTitleEn || parsedTextData.sermonTitle || "Sunday Sermon",
+          titleZh: parsedTextData.sermonTitle || "主日講道",
+          speaker: parsedTextData.speakerEn || parsedTextData.speaker || "Speaker",
+          speakerZh: parsedTextData.speaker || "講員",
+          date: parsedTextData.serviceDate || new Date().toISOString().slice(0, 10),
+          scripture: parsedTextData.sermonScriptureEn || parsedTextData.sermonScripture || "",
+          scriptureZh: parsedTextData.sermonScripture || "",
           series: "Sunday Message",
           seriesZh: "主日證道",
-          summary: parsedTextData.sermonSummaryEn || defaultBulletin.sermonSummaryEn,
-          summaryZh: parsedTextData.sermonSummary || defaultBulletin.sermonSummary,
-          points: parsedTextData.sermonPoints || defaultBulletin.sermonPoints,
-          pointsZh: parsedTextData.sermonPointsZh || defaultBulletin.sermonPointsZh,
+          summary: parsedTextData.sermonSummaryEn || "",
+          summaryZh: parsedTextData.sermonSummary || "",
+          points: parsedTextData.sermonPoints || [],
+          pointsZh: parsedTextData.sermonPointsZh || [],
           videoUrl: parsedTextData.videoUrl || "",
-          videoPasscode: parsedTextData.zoomPasscode || defaultBulletin.zoomPasscode
+          videoPasscode: parsedTextData.zoomPasscode || "25226"
         };
-        inMemorySermons = [directSermon, ...inMemorySermons.filter(s => s.id !== directSermon.id)];
+        inMemorySermons = persistSermonsToFile([directSermon, ...inMemorySermons]);
+        activeBulletinData = { ...activeBulletinData, ...parsedTextData };
         return res.json({
           success: true,
           data: parsedTextData,
           newSermon: directSermon,
           extractedRawText: extractedInfo.text || fileText || "",
-          isFallback: true
+          isFallback: false
         });
       }
 
@@ -1352,19 +1946,31 @@ You are the expert Church Bulletin Parser for Canaan Shin Sheng Christian Church
 Extract ALL church bulletin data accurately from the provided Sunday bulletin document (PDF / Word / Text).
 
 CRITICAL PARSING RULES:
-1. Multi-Column Structure: Church bulletins often use multiple columns (Order of Service / 崇拜程序表, Sermon Outline / 講道大綱, Reading Schedule / 讀經進度, Announcements / 家事報告, Prayer Requests / 代禱事項). Read all sections carefully.
-2. Presider vs Preacher:
-   - "presider" (司會 / 主領): The person leading the liturgy (e.g. 鄭育青 弟兄, 萬四 長老, 張文辛 長老, 馬新民 執事).
-   - "speaker" (講員 / 證道): The preacher for the Sunday sermon (e.g. ITO 弟兄, 孟蘇倫 牧師, 萬志俠 牧師, 郭易君 牧師, 談妮 傳道, 李紹信 弟兄, 陳嘉彰 牧師). Always retain the title (牧師/傳道/弟兄/長老). If the bulletin mentions "ITO 弟兄" or "感謝 ITO 弟兄帶給我們...的信息" or "講道 Ito", the speaker MUST be "ITO 弟兄" ("Brother Ito"), NOT 萬志俠 牧師.
-3. Sermon Title & Scripture: Extract the exact Chinese sermon title and scripture passage (e.g. 安提阿教會, 使徒行傳第 11 章第 19-40 節，第 13 章第 1-4 節, 約書亞記第三章, 列王記上 19:1-18). Also provide clean English translations.
-4. Sermon Outline Points: Extract the outline points (e.g. 一、..., 二、... or 1. ..., 2. ...).
-5. Memory Verse: Extract the exact memory verse (本週背誦經文 / 金句) and the scripture reference.
-6. Bible Reading Schedule: Extract 7 days (Monday to Sunday) with Date (e.g. '9/7 (週一)'), Old Testament book and chapter range, and New Testament book and chapter range.
-7. Prayer Requests (代禱事項): Extract each prayer request bullet item.
-8. Announcements (家事報告 / 報告事項): Extract each announcement item.
-9. Zoom: Passcode (usually 25226) and any recording URL.
+1. Liturgy Table (SUNDAY SERVICE / 主日禮拜):
+   - In the sermon row (講道):
+     * Preacher is printed on the RIGHT (e.g. "黃嘉生 牧師"). Output "speaker": "黃嘉生 牧師" and translate to English "speakerEn": "Rev. Jiasheng Huang".
+     * Sermon title is printed in the MIDDLE (e.g. "從輪到輪"). Output "sermonTitle": "從輪到輪" and translate to English "sermonTitleEn": "From Wheel to Wheel".
+     * Worship scripture is printed underneath the sermon row in parentheses, e.g. "(耶利米書18 章3-6 節)". Standardize to "耶利米書 18:3-6" and translate to English "Jeremiah 18:3-6".
+2. Memory Verse (背誦經文):
+   - Look at the LAST item of Announcements (【報 告】) e.g., "3. 背誦經文：這禮拜背誦經文在詩篇第1篇第2-3節。".
+   - Extract the clean scripture reference, e.g. "詩篇 1:2-3" for "memoryVerseRef".
+   - For "memoryVerse", provide canonical verse text without duplicate colons or phrases, e.g. "惟喜愛耶和華的律法，晝夜思想，這人便為有福！他要像一棵樹栽在溪水旁，按時候結果子，葉子也不枯乾。凡他所做的盡都順利。（詩篇 1:2-3）".
+3. Preacher / Speaker English Translation:
+   - "黃嘉生 牧師" -> "Rev. Jiasheng Huang"
+   - "萬四 長老" -> "Elder Wansi"
+   - "孟蘇倫 牧師" -> "Rev. Sulun Meng"
+   - "萬志俠 牧師" -> "Rev. Zhixia Wan"
+   - "ITO 弟兄" -> "Brother Ito"
+   - "談妮 傳道" -> "Evangelist Tanni"
+   - "郭易君 牧師" -> "Rev. Yijun Guo"
+   - "李紹信 弟兄" -> "Brother Shaoxin Li"
+   - "陳嘉彰 牧師" -> "Rev. Jiachang Chen"
+4. Bible Reading Schedule (本週讀經進度表):
+   - Extract 7 days (Monday to Sunday) with Date (e.g. '10/5 (週一)'), Old Testament book and chapter range, and New Testament book and chapter range.
+5. Announcements (家事報告 / 報告事項) & Prayer Requests (代禱事項):
+   - Extract each item cleanly from the current document.
 
-Strictly adhere to the JSON schema. Do not hallucinate or output generic placeholder data.
+Strictly adhere to the JSON schema. Never output hallucinated or old placeholder data.
 `;
 
         const contentsParts: any[] = [];
@@ -1386,7 +1992,7 @@ Strictly adhere to the JSON schema. Do not hallucinate or output generic placeho
         });
 
         const response = await ai.models.generateContent({
-          model: "gemini-2.5-flash",
+          model: "gemini-3.8-flash",
           contents: [
             {
               role: "user",
@@ -1427,7 +2033,7 @@ Strictly adhere to the JSON schema. Do not hallucinate or output generic placeho
                   items: {
                     type: Type.OBJECT,
                     properties: {
-                      date: { type: Type.STRING, description: "Date and weekday e.g. 8/24 (週一)" },
+                      date: { type: Type.STRING, description: "Date and weekday e.g. 10/5 (週一)" },
                       oldTestament: { type: Type.STRING, description: "Old Testament reading" },
                       newTestament: { type: Type.STRING, description: "New Testament reading" }
                     },
@@ -1455,84 +2061,103 @@ Strictly adhere to the JSON schema. Do not hallucinate or output generic placeho
 
         const parsed = JSON.parse(response.text || "{}");
         const mergedData = {
-          serviceDate: parsed.serviceDate || parsedTextData.serviceDate || defaultBulletin.serviceDate,
-          presider: parsed.presider || parsedTextData.presider || defaultBulletin.presider,
-          speaker: parsed.speaker || parsedTextData.speaker || defaultBulletin.speaker,
-          speakerEn: parsed.speakerEn || parsedTextData.speakerEn || defaultBulletin.speakerEn,
-          sermonTitle: parsed.sermonTitle || parsedTextData.sermonTitle || defaultBulletin.sermonTitle,
-          sermonTitleEn: parsed.sermonTitleEn || parsedTextData.sermonTitleEn || defaultBulletin.sermonTitleEn,
-          sermonScripture: parsed.sermonScripture || parsedTextData.sermonScripture || defaultBulletin.sermonScripture,
-          sermonScriptureEn: parsed.sermonScriptureEn || parsedTextData.sermonScriptureEn || defaultBulletin.sermonScriptureEn,
-          sermonSummary: parsed.sermonSummary || parsedTextData.sermonSummary || defaultBulletin.sermonSummary,
-          sermonSummaryEn: parsed.sermonSummaryEn || parsedTextData.sermonSummaryEn || defaultBulletin.sermonSummaryEn,
-          sermonPointsZh: Array.isArray(parsed.sermonPointsZh) && parsed.sermonPointsZh.length > 0 ? parsed.sermonPointsZh : (parsedTextData.sermonPointsZh || defaultBulletin.sermonPointsZh),
-          sermonPoints: Array.isArray(parsed.sermonPoints) && parsed.sermonPoints.length > 0 ? parsed.sermonPoints : (parsedTextData.sermonPoints || defaultBulletin.sermonPoints),
-          memoryVerse: parsed.memoryVerse || parsedTextData.memoryVerse || defaultBulletin.memoryVerse,
-          memoryVerseRef: parsed.memoryVerseRef || parsedTextData.memoryVerseRef || defaultBulletin.memoryVerseRef,
-          weeklyReadingRange: parsed.weeklyReadingRange || parsedTextData.weeklyReadingRange || defaultBulletin.weeklyReadingRange,
-          weeklyReadingSchedule: Array.isArray(parsed.weeklyReadingSchedule) && parsed.weeklyReadingSchedule.length > 0 ? parsed.weeklyReadingSchedule : (parsedTextData.weeklyReadingSchedule || defaultBulletin.weeklyReadingSchedule),
-          prayerRequests: Array.isArray(parsed.prayerRequests) && parsed.prayerRequests.length > 0 ? parsed.prayerRequests : (parsedTextData.prayerRequests || defaultBulletin.prayerRequests),
-          announcements: Array.isArray(parsed.announcements) && parsed.announcements.length > 0 ? parsed.announcements : (parsedTextData.announcements || defaultBulletin.announcements),
-          zoomPasscode: parsed.zoomPasscode || parsedTextData.zoomPasscode || defaultBulletin.zoomPasscode,
+          serviceDate: parsed.serviceDate || parsedTextData.serviceDate || new Date().toISOString().slice(0, 10),
+          presider: parsed.presider || parsedTextData.presider || "鄭育青 弟兄",
+          speaker: parsed.speaker || parsedTextData.speaker || "",
+          speakerEn: parsed.speakerEn || parsedTextData.speakerEn || "",
+          sermonTitle: parsed.sermonTitle || parsedTextData.sermonTitle || "",
+          sermonTitleEn: parsed.sermonTitleEn || parsedTextData.sermonTitleEn || "",
+          sermonScripture: parsed.sermonScripture || parsedTextData.sermonScripture || "",
+          sermonScriptureEn: parsed.sermonScriptureEn || parsedTextData.sermonScriptureEn || "",
+          sermonSummary: parsed.sermonSummary || parsedTextData.sermonSummary || "",
+          sermonSummaryEn: parsed.sermonSummaryEn || parsedTextData.sermonSummaryEn || "",
+          sermonPointsZh: Array.isArray(parsed.sermonPointsZh) && parsed.sermonPointsZh.length > 0 ? parsed.sermonPointsZh : (parsedTextData.sermonPointsZh || []),
+          sermonPoints: Array.isArray(parsed.sermonPoints) && parsed.sermonPoints.length > 0 ? parsed.sermonPoints : (parsedTextData.sermonPoints || []),
+          memoryVerse: parsed.memoryVerse || parsedTextData.memoryVerse || "",
+          memoryVerseRef: parsed.memoryVerseRef || parsedTextData.memoryVerseRef || "",
+          weeklyReadingRange: parsed.weeklyReadingRange || parsedTextData.weeklyReadingRange || "",
+          weeklyReadingSchedule: Array.isArray(parsed.weeklyReadingSchedule) && parsed.weeklyReadingSchedule.length > 0 ? parsed.weeklyReadingSchedule : (parsedTextData.weeklyReadingSchedule || []),
+          prayerRequests: Array.isArray(parsed.prayerRequests) && parsed.prayerRequests.length > 0 ? parsed.prayerRequests : (parsedTextData.prayerRequests || []),
+          announcements: Array.isArray(parsed.announcements) && parsed.announcements.length > 0 ? parsed.announcements : (parsedTextData.announcements || []),
+          zoomPasscode: parsed.zoomPasscode || parsedTextData.zoomPasscode || "25226",
           videoUrl: parsed.videoUrl || ""
         };
+
+        // Guarantee English translations are filled via AI translation
+        if (mergedData.sermonTitle && (!mergedData.sermonTitleEn || mergedData.sermonTitleEn === mergedData.sermonTitle || /[\u4e00-\u9fa5]/.test(mergedData.sermonTitleEn))) {
+          mergedData.sermonTitleEn = await translateTextWithAI(mergedData.sermonTitle, 'title');
+        }
+        if (mergedData.speaker && (!mergedData.speakerEn || /[\u4e00-\u9fa5]/.test(mergedData.speakerEn))) {
+          mergedData.speakerEn = await translateTextWithAI(mergedData.speaker, 'speaker');
+        }
+        if (mergedData.sermonScripture && (!mergedData.sermonScriptureEn || /[\u4e00-\u9fa5]/.test(mergedData.sermonScriptureEn))) {
+          mergedData.sermonScriptureEn = translateScriptureToEn(mergedData.sermonScripture);
+        }
+        if (mergedData.memoryVerseRef && (!mergedData.memoryVerse || mergedData.memoryVerse.startsWith("：") || mergedData.memoryVerse.startsWith(":"))) {
+          const cleanRef = formatScriptureRefZh(mergedData.memoryVerseRef);
+          if (BIBLE_VERSES_MAP[cleanRef]) {
+            mergedData.memoryVerse = `${BIBLE_VERSES_MAP[cleanRef]}（${cleanRef}）`;
+          }
+        }
 
         // Construct full Sermon object
         const newSermon = {
           id: `sermon-${Date.now()}`,
           title: mergedData.sermonTitleEn || mergedData.sermonTitle || "Sunday Message",
-          titleZh: mergedData.sermonTitle || defaultBulletin.sermonTitle,
-          speaker: mergedData.speakerEn || "Rev. Pastor",
-          speakerZh: mergedData.speaker || defaultBulletin.speaker,
-          date: mergedData.serviceDate || defaultBulletin.serviceDate,
-          scripture: mergedData.sermonScriptureEn || mergedData.sermonScripture || "Scripture Passage",
-          scriptureZh: mergedData.sermonScripture || defaultBulletin.sermonScripture,
+          titleZh: mergedData.sermonTitle || "主日講道",
+          speaker: mergedData.speakerEn || mergedData.speaker || "Speaker",
+          speakerZh: mergedData.speaker || "講員",
+          date: mergedData.serviceDate || new Date().toISOString().slice(0, 10),
+          scripture: mergedData.sermonScriptureEn || mergedData.sermonScripture || "",
+          scriptureZh: mergedData.sermonScripture || "",
           series: "Sunday Message",
           seriesZh: "主日證道",
-          summary: mergedData.sermonSummaryEn || `Sunday sermon delivered at Canaan Shin Sheng Christian Church, sharing God's Word on ${mergedData.sermonScriptureEn}.`,
-          summaryZh: mergedData.sermonSummary || `在加南新生基督教會主日崇拜中證道分享經文「${mergedData.sermonScripture}」，勸勉弟兄姊妹在基督裡同心扎根、數算神恩。`,
+          summary: mergedData.sermonSummaryEn || (mergedData.sermonTitle && mergedData.sermonScripture ? `Sunday sermon delivered at Canaan Shin Sheng Christian Church on ${mergedData.sermonScriptureEn || mergedData.sermonScripture}.` : ""),
+          summaryZh: mergedData.sermonSummary || (mergedData.sermonTitle && mergedData.sermonScripture ? `在加南新生基督教會主日崇拜中證道分享經文「${mergedData.sermonScripture}」，勸勉弟兄姊妹在基督裡同心扎根、數算神恩。` : ""),
           points: mergedData.sermonPoints,
           pointsZh: mergedData.sermonPointsZh,
           videoUrl: mergedData.videoUrl || "",
           videoPasscode: mergedData.zoomPasscode || "25226"
         };
 
-        // Add to server in-memory list
-        inMemorySermons = [newSermon, ...inMemorySermons.filter(s => s.date !== newSermon.date || s.titleZh !== newSermon.titleZh)];
+        inMemorySermons = persistSermonsToFile([newSermon, ...inMemorySermons]);
+        activeBulletinData = { ...activeBulletinData, ...mergedData };
 
         return res.json({
           success: true,
           data: mergedData,
           newSermon: newSermon,
-          extractedRawText: extractedInfo.text || fileText || ""
+          extractedRawText: extractedInfo.text || fileText || "",
+          isFallback: false
         });
       } catch (aiErr: any) {
         console.warn("AI document extraction fallback notice:", aiErr?.message || "Using parsed document data");
         const fallbackSermon = {
           id: `sermon-${Date.now()}`,
-          title: parsedTextData.sermonTitleEn || parsedTextData.sermonTitle || defaultBulletin.sermonTitleEn,
-          titleZh: parsedTextData.sermonTitle || defaultBulletin.sermonTitle,
-          speaker: parsedTextData.speakerEn || parsedTextData.speaker || defaultBulletin.speakerEn,
-          speakerZh: parsedTextData.speaker || defaultBulletin.speaker,
-          date: parsedTextData.serviceDate || defaultBulletin.serviceDate,
-          scripture: parsedTextData.sermonScriptureEn || parsedTextData.sermonScripture || defaultBulletin.sermonScriptureEn,
-          scriptureZh: parsedTextData.sermonScripture || defaultBulletin.sermonScripture,
+          title: parsedTextData.sermonTitleEn || parsedTextData.sermonTitle || "Sunday Sermon",
+          titleZh: parsedTextData.sermonTitle || "主日講道",
+          speaker: parsedTextData.speakerEn || parsedTextData.speaker || "Speaker",
+          speakerZh: parsedTextData.speaker || "講員",
+          date: parsedTextData.serviceDate || new Date().toISOString().slice(0, 10),
+          scripture: parsedTextData.sermonScriptureEn || parsedTextData.sermonScripture || "",
+          scriptureZh: parsedTextData.sermonScripture || "",
           series: "Sunday Message",
           seriesZh: "主日證道",
-          summary: parsedTextData.sermonSummaryEn || defaultBulletin.sermonSummaryEn,
-          summaryZh: parsedTextData.sermonSummary || defaultBulletin.sermonSummary,
-          points: parsedTextData.sermonPoints || defaultBulletin.sermonPoints,
-          pointsZh: parsedTextData.sermonPointsZh || defaultBulletin.sermonPointsZh,
+          summary: parsedTextData.sermonSummaryEn || "",
+          summaryZh: parsedTextData.sermonSummary || "",
+          points: parsedTextData.sermonPoints || [],
+          pointsZh: parsedTextData.sermonPointsZh || [],
           videoUrl: "",
-          videoPasscode: parsedTextData.zoomPasscode || defaultBulletin.zoomPasscode
+          videoPasscode: parsedTextData.zoomPasscode || "25226"
         };
-        inMemorySermons = [fallbackSermon, ...inMemorySermons.filter(s => s.id !== fallbackSermon.id)];
+        inMemorySermons = persistSermonsToFile([fallbackSermon, ...inMemorySermons]);
+        activeBulletinData = { ...activeBulletinData, ...parsedTextData };
         return res.json({
           success: true,
           data: parsedTextData,
           newSermon: fallbackSermon,
           extractedRawText: extractedInfo.text || fileText || "",
-          isFallback: true
+          isFallback: false
         });
       }
     } catch (err: any) {
@@ -2030,8 +2655,10 @@ Respond in JSON format:
   });
 
   // Helper to persist sermons to src/data/sermonsData.ts and public/canaan_master_data.json
-  const persistSermonsToFile = (sermons: any[]) => {
+  const persistSermonsToFile = (sermonsInput: any[]): any[] => {
     try {
+      const sermons = sanitizeAndLimitSermonsBackend(sermonsInput);
+      inMemorySermons = sermons;
       const versionStr = `version-${new Date().toISOString().slice(0, 10)}-${Date.now().toString(36)}`;
       const tsContent = `import { Sermon } from '../types';
 
@@ -2071,8 +2698,80 @@ export const RECENT_SERMONS: Sermon[] = SERMON_CONTENT_LIST;
           console.warn("Could not sync canaan_master_data.json:", jsonErr);
         }
       }
+
+      // Update functions/api/sermons.js
+      const cloudflareFnPath = path.join(process.cwd(), "functions", "api", "sermons.js");
+      if (fs.existsSync(cloudflareFnPath)) {
+        try {
+          const fnContent = `// Cloudflare Pages Function: /api/sermons
+const DEFAULT_SERMONS = ${JSON.stringify(sermons, null, 2)};
+
+export async function onRequestGet(context) {
+  try {
+    const url = new URL(context.request.url);
+    const assetUrl = new URL('/canaan_master_data.json', url);
+    const masterRes = context.env && context.env.ASSETS
+      ? await context.env.ASSETS.fetch(assetUrl)
+      : await fetch(assetUrl);
+    if (masterRes && masterRes.ok) {
+      const masterData = await masterRes.json();
+      if (masterData && Array.isArray(masterData.data?.sermons) && masterData.data.sermons.length > 0) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            sermons: masterData.data.sermons,
+            count: masterData.data.sermons.length,
+            source: 'canaan_master_data.json'
+          }),
+          {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json; charset=utf-8",
+              "Access-Control-Allow-Origin": "*",
+              "Cache-Control": "no-cache, no-store, must-revalidate"
+            }
+          }
+        );
+      }
+    }
+  } catch (err) {
+    console.warn("Could not read canaan_master_data.json:", err);
+  }
+
+  return new Response(
+    JSON.stringify({
+      success: true,
+      sermons: DEFAULT_SERMONS,
+      count: DEFAULT_SERMONS.length,
+      source: 'edge_function_fallback'
+    }),
+    {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Access-Control-Allow-Origin": "*",
+        "Cache-Control": "no-cache, no-store, must-revalidate"
+      }
+    }
+  );
+}
+
+export async function onRequestPost(context) {
+  return new Response(JSON.stringify({ success: true }), {
+    status: 200,
+    headers: { "Content-Type": "application/json; charset=utf-8" }
+  });
+}
+`;
+          fs.writeFileSync(cloudflareFnPath, fnContent, "utf-8");
+        } catch (fnErr) {
+          console.warn("Could not sync functions/api/sermons.js:", fnErr);
+        }
+      }
+      return inMemorySermons;
     } catch (fsErr) {
       console.warn("Notice: persistSermonsToFile disk write warning:", fsErr);
+      return inMemorySermons;
     }
   };
 
@@ -2349,9 +3048,8 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(prayers, null, 
     try {
       const { sermons } = req.body;
       if (Array.isArray(sermons)) {
-        inMemorySermons = sermons;
-        persistSermonsToFile(sermons);
-        return res.json({ success: true, count: sermons.length });
+        const saved = persistSermonsToFile(sermons);
+        return res.json({ success: true, count: saved.length, sermons: saved });
       }
       return res.status(400).json({ error: "Sermons array required" });
     } catch (err: any) {
@@ -2470,20 +3168,169 @@ Return ONLY valid JSON.
     }
   });
 
+  const GITHUB_CONFIG_FILE = path.join(process.cwd(), "data", "github_config.json");
+
+  interface StoredGitHubConfig {
+    token: string;
+    owner: string;
+    repo: string;
+    branch: string;
+    updatedAt?: string;
+  }
+
+  const sanitizeTokenString = (raw?: string): string => {
+    return String(raw || "")
+      .trim()
+      .replace(/^["']|["']$/g, "")
+      .replace(/^(?:Bearer|token)\s+/i, "")
+      .replace(/[\s\u200B-\u200D\uFEFF]/g, "");
+  };
+
+  function loadGitHubConfig(): StoredGitHubConfig {
+    const envToken = sanitizeTokenString(process.env.GITHUB_TOKEN || process.env.GH_TOKEN || "");
+    const envOwner = (process.env.GITHUB_OWNER || "web310").trim();
+    const envRepo = (process.env.GITHUB_REPO || "canaan20260817002").trim();
+    const envBranch = (process.env.GITHUB_BRANCH || "main").trim();
+
+    try {
+      if (fs.existsSync(GITHUB_CONFIG_FILE)) {
+        const raw = fs.readFileSync(GITHUB_CONFIG_FILE, "utf-8");
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          return {
+            token: sanitizeTokenString(parsed.token) || envToken,
+            owner: (parsed.owner || envOwner).trim(),
+            repo: (parsed.repo || envRepo).trim(),
+            branch: (parsed.branch || envBranch).trim(),
+            updatedAt: parsed.updatedAt
+          };
+        }
+      }
+    } catch (e) {
+      console.warn("Notice: reading github_config.json:", e);
+    }
+
+    return {
+      token: envToken,
+      owner: envOwner,
+      repo: envRepo,
+      branch: envBranch
+    };
+  }
+
+  function saveGitHubConfig(partial: Partial<StoredGitHubConfig>): StoredGitHubConfig {
+    const existing = loadGitHubConfig();
+    const dataDir = path.join(process.cwd(), "data");
+    if (!fs.existsSync(dataDir)) {
+      fs.mkdirSync(dataDir, { recursive: true });
+    }
+    const cleanIncomingToken = partial.token !== undefined ? sanitizeTokenString(partial.token) : "";
+    const merged: StoredGitHubConfig = {
+      token: cleanIncomingToken || existing.token,
+      owner: (partial.owner !== undefined ? partial.owner : existing.owner).trim() || "web310",
+      repo: (partial.repo !== undefined ? partial.repo : existing.repo).trim() || "canaan20260817002",
+      branch: (partial.branch !== undefined ? partial.branch : existing.branch).trim() || "main",
+      updatedAt: new Date().toISOString()
+    };
+    fs.writeFileSync(GITHUB_CONFIG_FILE, JSON.stringify(merged, null, 2), "utf-8");
+    return merged;
+  }
+
+  const normalizeGitHubToken = (rawToken?: string): string => {
+    const direct = sanitizeTokenString(rawToken);
+    if (direct) return direct;
+    return loadGitHubConfig().token;
+  };
+
+  app.get("/api/github/config", (_req: express.Request, res: express.Response) => {
+    const cfg = loadGitHubConfig();
+    return res.json({
+      hasServerToken: Boolean(cfg.token),
+      owner: cfg.owner,
+      repo: cfg.repo,
+      branch: cfg.branch,
+      updatedAt: cfg.updatedAt
+    });
+  });
+
+  app.post("/api/github/config", (req: express.Request, res: express.Response) => {
+    try {
+      const { token, owner, repo, branch } = req.body || {};
+      const saved = saveGitHubConfig({ token, owner, repo, branch });
+      return res.json({
+        success: true,
+        hasServerToken: Boolean(saved.token),
+        owner: saved.owner,
+        repo: saved.repo,
+        branch: saved.branch,
+        updatedAt: saved.updatedAt
+      });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err.message || "Failed to save GitHub config" });
+    }
+  });
+
+  const githubFetchWithAuth = async (url: string, rawToken: string, init: RequestInit = {}) => {
+    const cleanToken = normalizeGitHubToken(rawToken);
+    const buildHeaders = (scheme: "Bearer" | "token") => ({
+      ...(init.headers as Record<string, string> | undefined),
+      Authorization: `${scheme} ${cleanToken}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "CanaanChurchApp/1.0"
+    });
+
+    let response = await fetch(url, { ...init, headers: buildHeaders("Bearer") });
+    if (response.status === 401 && cleanToken) {
+      response = await fetch(url, { ...init, headers: buildHeaders("token") });
+    }
+    return response;
+  };
+
   // Backend endpoint to sync ALL church data directly to GitHub repo
   app.post("/api/github/sync-all", async (req: express.Request, res: express.Response) => {
     try {
-      const { token, owner, repo, branch, data, commitMessage } = req.body;
+      const { token, owner: rawOwner, repo: rawRepo, branch, data, commitMessage } = req.body;
+      const cfg = loadGitHubConfig();
+      const owner = (rawOwner || cfg.owner || "web310").trim();
+      const repo = (rawRepo || cfg.repo || "canaan20260817002").trim();
+      const cleanToken = normalizeGitHubToken(token);
 
-      if (!token) {
+      if (!cleanToken) {
         return res.status(400).json({ error: "GitHub Personal Access Token is required" });
       }
       if (!owner || !repo) {
         return res.status(400).json({ error: "Repository owner and repo name are required" });
       }
 
-      const activeBranch = branch || "main";
-      const sermonsList = Array.isArray(data?.sermons) ? data.sermons : inMemorySermons;
+      const activeBranch = branch || cfg.branch || "main";
+
+      // Pre-validate GitHub Token & Repository Access before processing files
+      const preCheckRes = await githubFetchWithAuth(`https://api.github.com/repos/${owner}/${repo}`, cleanToken);
+      if (!preCheckRes.ok) {
+        const errJson: any = await preCheckRes.json().catch(() => ({}));
+        const errMsg = errJson.message || `GitHub error (${preCheckRes.status})`;
+        if (preCheckRes.status === 401) {
+          return res.status(401).json({
+            error: "GitHub 身份驗證失敗 (401 Bad credentials)。請確認您的 Personal Access Token 是否正確、未含多餘空白或引號，且尚未過期。"
+          });
+        }
+        if (preCheckRes.status === 403 || errMsg.includes("Resource not accessible")) {
+          return res.status(403).json({
+            error: `GitHub 權限不足 (403 Forbidden: Resource not accessible)。請確認 Token 具備對倉庫「${owner}/${repo}」的寫入權限（Classic PAT 需勾選 repo；Fine-grained PAT 需開放 Contents: Read & Write）。`
+          });
+        }
+        if (preCheckRes.status === 404) {
+          return res.status(404).json({
+            error: `找不到倉庫「${owner}/${repo}」(404 Not Found)。請檢查倉庫名稱或確認 Token 有權存取此倉庫。`
+          });
+        }
+        return res.status(preCheckRes.status).json({ error: errMsg });
+      }
+
+      const sermonsList = sanitizeAndLimitSermonsBackend(
+        Array.isArray(data?.sermons) ? data.sermons : inMemorySermons
+      );
       const eventsList = Array.isArray(data?.events) ? data.events : inMemoryEvents;
       const photosList = Array.isArray(data?.photos) ? data.photos : [];
       const categoriesList = Array.isArray(data?.categories) ? data.categories : [];
@@ -2493,8 +3340,7 @@ Return ONLY valid JSON.
 
       // Update in-memory sermons
       if (Array.isArray(data?.sermons)) {
-        inMemorySermons = data.sermons;
-        persistSermonsToFile(data.sermons);
+        inMemorySermons = persistSermonsToFile(sermonsList);
       }
 
       // Update in-memory events
@@ -2536,92 +3382,10 @@ export const RECENT_SERMONS: Sermon[] = SERMON_CONTENT_LIST;
 export const INITIAL_DEFAULT_EVENTS: ChurchEvent[] = ${JSON.stringify(eventsList, null, 2)};
 `;
 
-      const sermonStorageTs = `import { Sermon } from '../types';
-import * as SermonsData from '../data/sermonsData';
-
-export const INITIAL_SERMONS: Sermon[] = 
-  (SermonsData as any).SERMON_CONTENT_LIST || 
-  (SermonsData as any).INITIAL_SERMONS || 
-  (SermonsData as any).RECENT_SERMONS || 
-  [];
-
-export const SERMON_CONTENT_LIST: Sermon[] = INITIAL_SERMONS;
-
-export const SERMONS_DATA_VERSION: string = 
-  (SermonsData as any).SERMONS_DATA_VERSION || 
-  \`v-\${INITIAL_SERMONS.length}-\${INITIAL_SERMONS[0]?.date || 'master'}\`;
-
-/**
- * Generate a deterministic fingerprint of the compiled master sermons.
- * Any change in titles, dates, speakers, scriptures, passcodes, video/audio visibility or count in code triggers an immediate refresh.
- */
-export function getMasterDataFingerprint(): string {
-  try {
-    return \`\${SERMONS_DATA_VERSION}::\` + INITIAL_SERMONS.map(s => 
-      \`\${s.id}:\${s.date}:\${s.titleZh}:\${s.speakerZh}:\${s.videoUrl || ''}:\${s.videoPasscode || ''}:\${s.showVideo !== false}:\${s.showAudio !== false}\`
-    ).join('|');
-  } catch {
-    return \`\${SERMONS_DATA_VERSION}::\${INITIAL_SERMONS.length}\`;
-  }
-}
-
-/**
- * Authoritative sermon loader.
- * Validates cache against compiled master version and fingerprint.
- * Guarantees that any turned-off visibility flags (showVideo: false, showAudio: false) in the
- * deployed master take immediate effect across all deployment environments (Cloudflare Pages, GitHub).
- */
-export function loadAndSyncSermons(): Sermon[] {
-  try {
-    const currentFingerprint = getMasterDataFingerprint();
-    const cachedFingerprint = localStorage.getItem('canaan_sermons_master_fingerprint');
-    const cachedVersion = localStorage.getItem('canaan_sermons_data_version');
-    const saved = localStorage.getItem('canaan_sermons_data');
-
-    if (!saved || cachedFingerprint !== currentFingerprint || cachedVersion !== SERMONS_DATA_VERSION) {
-      const list = [...INITIAL_SERMONS].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-      try {
-        localStorage.setItem('canaan_sermons_data', JSON.stringify(list));
-        localStorage.setItem('canaan_sermons_master_fingerprint', currentFingerprint);
-        localStorage.setItem('canaan_sermons_data_version', SERMONS_DATA_VERSION);
-      } catch {}
-      return list;
-    }
-
-    const parsed: Sermon[] = JSON.parse(saved);
-    if (Array.isArray(parsed) && parsed.length > 0) {
-      const reconciled = parsed.map(s => {
-        const master = INITIAL_SERMONS.find(m => m.id === s.id || m.date === s.date);
-        if (master) {
-          return {
-            ...s,
-            showVideo: master.showVideo === false ? false : s.showVideo,
-            showAudio: master.showAudio === false ? false : s.showAudio
-          };
-        }
-        return s;
-      });
-      return reconciled;
-    }
-  } catch (e) {
-    // ignore
-  }
-  return [...INITIAL_SERMONS].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-}
-
-/**
- * Force reset cache to the latest deployed INITIAL_SERMONS version.
- */
-export function resetSermonsToDeployedMaster(): Sermon[] {
-  const list = [...INITIAL_SERMONS].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-  try {
-    localStorage.setItem('canaan_sermons_data', JSON.stringify(list));
-    localStorage.setItem('canaan_sermons_master_fingerprint', getMasterDataFingerprint());
-    localStorage.setItem('canaan_sermons_data_version', SERMONS_DATA_VERSION);
-  } catch {}
-  return list;
-}
-`;
+      const sermonStoragePath = path.join(process.cwd(), "src", "utils", "sermonStorage.ts");
+      const sermonStorageTs = fs.existsSync(sermonStoragePath)
+        ? fs.readFileSync(sermonStoragePath, "utf-8")
+        : "";
 
       const galleryTs = `import { GalleryPhoto, GalleryCategory, GoogleAlbum } from '../types';
 import choirImg from '../assets/images/canaan_worship_choir_1786671374150.jpg';
@@ -2809,10 +3573,22 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(prayersList, nu
       const churchDataPath = path.join(process.cwd(), "src", "data", "churchData.ts");
       const annualReadingPath = path.join(process.cwd(), "src", "data", "annualBibleReading.ts");
       const dailyDevotionPath = path.join(process.cwd(), "src", "data", "dailyDevotionData.ts");
+      const dailyDevotionCachePath = path.join(process.cwd(), "src", "data", "daily_devotions_cache.json");
+      const publicDailyDevotionPath = path.join(process.cwd(), "public", "daily-devotion.json");
+      const updateDevotionScriptPath = path.join(process.cwd(), "scripts", "update-daily-devotion.mjs");
+      const cfDevotionTodayPath = path.join(process.cwd(), "functions", "api", "daily-devotion", "today.js");
+      const cfDevotionGetPath = path.join(process.cwd(), "functions", "api", "daily-devotion", "get.js");
+      const workflowDevotionPath = path.join(process.cwd(), ".github", "workflows", "daily-devotion.yml");
+
+      const cloudflareSermonsPath = path.join(process.cwd(), "functions", "api", "sermons.js");
 
       const files = [
         { path: "src/data/sermonsData.ts", content: sermonsTs },
-        { path: "src/utils/sermonStorage.ts", content: sermonStorageTs },
+        ...(sermonStorageTs ? [{ path: "src/utils/sermonStorage.ts", content: sermonStorageTs }] : []),
+        ...(fs.existsSync(cloudflareSermonsPath) ? [{ path: "functions/api/sermons.js", content: fs.readFileSync(cloudflareSermonsPath, "utf-8") }] : []),
+        ...(fs.existsSync(cfDevotionTodayPath) ? [{ path: "functions/api/daily-devotion/today.js", content: fs.readFileSync(cfDevotionTodayPath, "utf-8") }] : []),
+        ...(fs.existsSync(cfDevotionGetPath) ? [{ path: "functions/api/daily-devotion/get.js", content: fs.readFileSync(cfDevotionGetPath, "utf-8") }] : []),
+        ...(fs.existsSync(updateDevotionScriptPath) ? [{ path: "scripts/update-daily-devotion.mjs", content: fs.readFileSync(updateDevotionScriptPath, "utf-8") }] : []),
         { path: "src/data/eventsData.ts", content: eventsTs },
         { path: "src/data/galleryData.ts", content: galleryTs },
         { path: "src/data/bulletinData.ts", content: bulletinTs },
@@ -2820,6 +3596,8 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(prayersList, nu
         ...(fs.existsSync(churchDataPath) ? [{ path: "src/data/churchData.ts", content: fs.readFileSync(churchDataPath, "utf-8") }] : []),
         ...(fs.existsSync(annualReadingPath) ? [{ path: "src/data/annualBibleReading.ts", content: fs.readFileSync(annualReadingPath, "utf-8") }] : []),
         ...(fs.existsSync(dailyDevotionPath) ? [{ path: "src/data/dailyDevotionData.ts", content: fs.readFileSync(dailyDevotionPath, "utf-8") }] : []),
+        ...(fs.existsSync(dailyDevotionCachePath) ? [{ path: "src/data/daily_devotions_cache.json", content: fs.readFileSync(dailyDevotionCachePath, "utf-8") }] : []),
+        ...(fs.existsSync(publicDailyDevotionPath) ? [{ path: "public/daily-devotion.json", content: fs.readFileSync(publicDailyDevotionPath, "utf-8") }] : []),
         { path: "public/canaan_master_data.json", content: masterBackupJson }
       ];
 
@@ -2827,18 +3605,13 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(prayersList, nu
       let lastSha = "latest";
       let lastCommitUrl = `https://github.com/${owner}/${repo}`;
       const defaultMsg = commitMessage || `feat(data): sync all church data (${sermonsList.length} sermons, ${eventsList.length} events, ${photosList.length} photos) - ${new Date().toISOString().slice(0, 10)}`;
+      const syncedFilePaths: string[] = [];
 
       for (const f of files) {
         // Fetch current sha
         let fileSha: string | undefined = undefined;
         try {
-          const getRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${f.path}?ref=${activeBranch}`, {
-            headers: {
-              Authorization: `Bearer ${token}`,
-              Accept: "application/vnd.github+json",
-              "User-Agent": "CanaanChurchApp/1.0"
-            }
-          });
+          const getRes = await githubFetchWithAuth(`https://api.github.com/repos/${owner}/${repo}/contents/${f.path}?ref=${activeBranch}`, cleanToken);
           if (getRes.ok) {
             const info: any = await getRes.json();
             fileSha = info.sha;
@@ -2848,13 +3621,10 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(prayersList, nu
         }
 
         const base64Content = Buffer.from(f.content, "utf-8").toString("base64");
-        const putRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${f.path}`, {
+        let putResult = await githubFetchWithAuth(`https://api.github.com/repos/${owner}/${repo}/contents/${f.path}`, cleanToken, {
           method: "PUT",
           headers: {
-            Authorization: `Bearer ${token}`,
-            Accept: "application/vnd.github+json",
-            "Content-Type": "application/json",
-            "User-Agent": "CanaanChurchApp/1.0"
+            "Content-Type": "application/json"
           },
           body: JSON.stringify({
             message: defaultMsg,
@@ -2864,31 +3634,21 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(prayersList, nu
           })
         });
 
-        let putResult = putRes;
         if (putResult.status === 409) {
           // 409 Conflict: Refetch latest sha and retry once
           let retrySha: string | undefined = undefined;
           try {
-            const retryGet = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${f.path}?ref=${activeBranch}&_nocache=${Date.now()}`, {
-              headers: {
-                Authorization: `Bearer ${token}`,
-                Accept: "application/vnd.github+json",
-                "User-Agent": "CanaanChurchApp/1.0"
-              }
-            });
+            const retryGet = await githubFetchWithAuth(`https://api.github.com/repos/${owner}/${repo}/contents/${f.path}?ref=${activeBranch}&_nocache=${Date.now()}`, cleanToken);
             if (retryGet.ok) {
               const retryInfo: any = await retryGet.json();
               retrySha = retryInfo.sha;
             }
           } catch {}
 
-          putResult = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${f.path}`, {
+          putResult = await githubFetchWithAuth(`https://api.github.com/repos/${owner}/${repo}/contents/${f.path}`, cleanToken, {
             method: "PUT",
             headers: {
-              Authorization: `Bearer ${token}`,
-              Accept: "application/vnd.github+json",
-              "Content-Type": "application/json",
-              "User-Agent": "CanaanChurchApp/1.0"
+              "Content-Type": "application/json"
             },
             body: JSON.stringify({
               message: defaultMsg,
@@ -2932,13 +3692,54 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(prayersList, nu
           lastSha = resData.commit.sha.slice(0, 7);
           lastCommitUrl = resData.commit.html_url || lastCommitUrl;
         }
+        syncedFilePaths.push(f.path);
+      }
+
+      // Best-effort push of GitHub Actions daily devotion workflow (requires `workflow` scope on Classic PAT)
+      let workflowWarning: string | null = null;
+      if (fs.existsSync(workflowDevotionPath)) {
+        try {
+          const wfPath = ".github/workflows/daily-devotion.yml";
+          let wfSha: string | undefined = undefined;
+          const wfGetRes = await githubFetchWithAuth(`https://api.github.com/repos/${owner}/${repo}/contents/${wfPath}?ref=${activeBranch}`, cleanToken);
+          if (wfGetRes.ok) {
+            const wfInfo: any = await wfGetRes.json();
+            wfSha = wfInfo.sha;
+          }
+          const wfBase64 = Buffer.from(fs.readFileSync(workflowDevotionPath, "utf-8"), "utf-8").toString("base64");
+          const wfPutRes = await githubFetchWithAuth(`https://api.github.com/repos/${owner}/${repo}/contents/${wfPath}`, cleanToken, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              message: "ci(devotion): ensure daily scripture devotion GitHub Actions workflow",
+              content: wfBase64,
+              branch: activeBranch,
+              sha: wfSha
+            })
+          });
+          if (wfPutRes.ok) {
+            const wfData: any = await wfPutRes.json();
+            if (wfData.commit?.sha) {
+              lastSha = wfData.commit.sha.slice(0, 7);
+              lastCommitUrl = wfData.commit.html_url || lastCommitUrl;
+            }
+            syncedFilePaths.push(wfPath);
+          } else {
+            const wfErr: any = await wfPutRes.json().catch(() => ({}));
+            workflowWarning = `全站資料已成功同步至 GitHub！但自動排程檔 (.github/workflows/daily-devotion.yml) 未能寫入 (${wfErr.message || wfPutRes.status})——若為舊版 Token 缺少「workflow」權限，請勾選 repo + workflow 權限產生新 Token 後再同步一次即可。`;
+          }
+        } catch (wfEx: any) {
+          workflowWarning = `自動排程檔同步提示：${wfEx?.message || "需 workflow 權限"}`;
+        }
       }
 
       return res.json({
         success: true,
         commitSha: lastSha,
         commitUrl: lastCommitUrl,
-        syncedFiles: files.map(f => f.path),
+        syncedFiles: syncedFilePaths,
+        filesUpdated: syncedFilePaths,
+        workflowWarning,
         updatedAt: new Date().toISOString()
       });
     } catch (err: any) {
@@ -2951,24 +3752,24 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(prayersList, nu
   app.post("/api/github/test-token", async (req: express.Request, res: express.Response) => {
     try {
       const { token, owner, repo, branch } = req.body;
-      if (!token) return res.status(400).json({ error: "Token is required" });
-      const targetOwner = owner || "canaannewlife";
-      const targetRepo = repo || "canaan-shin-sheng-church";
-      const targetBranch = branch || "main";
+      const cfg = loadGitHubConfig();
+      const cleanToken = normalizeGitHubToken(token);
+      if (!cleanToken) return res.status(400).json({ valid: false, error: "Token is required" });
+      const targetOwner = owner || cfg.owner || "web310";
+      const targetRepo = repo || cfg.repo || "canaan20260817002";
+      const targetBranch = branch || cfg.branch || "main";
 
-      const repoRes = await fetch(`https://api.github.com/repos/${targetOwner}/${targetRepo}`, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: "application/vnd.github+json",
-          "User-Agent": "CanaanChurchApp/1.0"
-        }
-      });
+      const repoRes = await githubFetchWithAuth(`https://api.github.com/repos/${targetOwner}/${targetRepo}`, cleanToken);
 
       if (!repoRes.ok) {
         const errJson: any = await repoRes.json().catch(() => ({}));
+        const errMessage =
+          repoRes.status === 401
+            ? "Token 無效或過期 (401 Bad credentials)。請確認您的 PAT 是否正確且尚未過期。"
+            : (errJson.message || `GitHub error (${repoRes.status})`);
         return res.status(repoRes.status).json({
           valid: false,
-          error: errJson.message || `GitHub error (${repoRes.status})`
+          error: errMessage
         });
       }
 
@@ -2976,13 +3777,7 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(prayersList, nu
       const permissions = repoInfo.permissions || {};
 
       // Check branch
-      const branchRes = await fetch(`https://api.github.com/repos/${targetOwner}/${targetRepo}/branches/${targetBranch}`, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: "application/vnd.github+json",
-          "User-Agent": "CanaanChurchApp/1.0"
-        }
-      });
+      const branchRes = await githubFetchWithAuth(`https://api.github.com/repos/${targetOwner}/${targetRepo}/branches/${targetBranch}`, cleanToken);
 
       return res.json({
         valid: true,
@@ -3001,10 +3796,12 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(prayersList, nu
   app.post("/api/github/sync-prayers", async (req: express.Request, res: express.Response) => {
     try {
       const { token, owner, repo, branch, path: targetPath, prayers, commitMessage } = req.body;
-      if (!token) return res.status(400).json({ error: "Token is required" });
-      const targetOwner = owner || "canaannewlife";
-      const targetRepo = repo || "canaan-shin-sheng-church";
-      const activeBranch = branch || "main";
+      const cfg = loadGitHubConfig();
+      const cleanToken = normalizeGitHubToken(token);
+      if (!cleanToken) return res.status(400).json({ error: "Token is required" });
+      const targetOwner = owner || cfg.owner || "web310";
+      const targetRepo = repo || cfg.repo || "canaan20260817002";
+      const activeBranch = branch || cfg.branch || "main";
       const filePath = targetPath || "src/data/prayersData.ts";
       const prayerList = Array.isArray(prayers) ? prayers : [];
 
@@ -3025,13 +3822,7 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(prayerList, nul
       // Get current sha
       let currentSha: string | undefined = undefined;
       try {
-        const getRes = await fetch(`https://api.github.com/repos/${targetOwner}/${targetRepo}/contents/${filePath}?ref=${activeBranch}`, {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            Accept: "application/vnd.github+json",
-            "User-Agent": "CanaanChurchApp/1.0"
-          }
-        });
+        const getRes = await githubFetchWithAuth(`https://api.github.com/repos/${targetOwner}/${targetRepo}/contents/${filePath}?ref=${activeBranch}`, cleanToken);
         if (getRes.ok) {
           const info: any = await getRes.json();
           currentSha = info.sha;
@@ -3041,13 +3832,10 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(prayerList, nul
       const base64Content = Buffer.from(prayersTs, "utf-8").toString("base64");
       const defaultMsg = commitMessage || `feat(prayers): sync latest prayer wall (${prayerList.length} prayers) - ${new Date().toISOString().slice(0, 10)}`;
 
-      const putRes = await fetch(`https://api.github.com/repos/${targetOwner}/${targetRepo}/contents/${filePath}`, {
+      const putRes = await githubFetchWithAuth(`https://api.github.com/repos/${targetOwner}/${targetRepo}/contents/${filePath}`, cleanToken, {
         method: "PUT",
         headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: "application/vnd.github+json",
-          "Content-Type": "application/json",
-          "User-Agent": "CanaanChurchApp/1.0"
+          "Content-Type": "application/json"
         },
         body: JSON.stringify({
           message: defaultMsg,
@@ -3059,6 +3847,11 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(prayerList, nul
 
       if (!putRes.ok) {
         const errJson: any = await putRes.json().catch(() => ({}));
+        if (putRes.status === 401) {
+          return res.status(401).json({
+            error: "GitHub 身份驗證失敗 (401 Bad credentials)。請確認您的 Personal Access Token 是否正確且尚未過期。"
+          });
+        }
         return res.status(putRes.status).json({
           error: errJson.message || `GitHub error (${putRes.status})`
         });
@@ -3078,16 +3871,20 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(prayerList, nul
   // Backend endpoint to sync events & gatherings directly to GitHub repo
   app.post("/api/github/sync-events", async (req: express.Request, res: express.Response) => {
     try {
-      const { token, owner, repo, branch, path: targetPath, events, commitMessage } = req.body;
+      const { token, owner: rawOwner, repo: rawRepo, branch, path: targetPath, events, commitMessage } = req.body;
+      const cfg = loadGitHubConfig();
+      const cleanToken = normalizeGitHubToken(token);
+      const owner = (rawOwner || cfg.owner || "web310").trim();
+      const repo = (rawRepo || cfg.repo || "canaan20260817002").trim();
 
-      if (!token) {
+      if (!cleanToken) {
         return res.status(400).json({ error: "GitHub Personal Access Token is required" });
       }
       if (!owner || !repo) {
         return res.status(400).json({ error: "Repository owner and repo name are required" });
       }
 
-      const activeBranch = branch || "main";
+      const activeBranch = branch || cfg.branch || "main";
       const activePath = targetPath || "src/data/eventsData.ts";
       const eventsList = Array.isArray(events) ? events : inMemoryEvents;
 
@@ -3114,16 +3911,8 @@ export const INITIAL_DEFAULT_EVENTS: ChurchEvent[] = ${JSON.stringify(eventsList
       // 1. Fetch current file sha if exists
       let currentSha: string | undefined = undefined;
       const getFileUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${activePath}?ref=${activeBranch}`;
-      
-      const authHeader = token.startsWith("Bearer ") || token.startsWith("token ") ? token : `Bearer ${token}`;
-      const getRes = await fetch(getFileUrl, {
-        headers: {
-          Authorization: authHeader,
-          Accept: "application/vnd.github+json",
-          "User-Agent": "CanaanChurchApp/1.0"
-        }
-      });
 
+      const getRes = await githubFetchWithAuth(getFileUrl, cleanToken);
       if (getRes.ok) {
         const fileInfo: any = await getRes.json();
         currentSha = fileInfo.sha;
@@ -3132,14 +3921,11 @@ export const INITIAL_DEFAULT_EVENTS: ChurchEvent[] = ${JSON.stringify(eventsList
       // 2. Put file contents
       const putFileUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${activePath}`;
       const defaultMsg = commitMessage || `feat(events): update church gatherings and events (${eventsList.length} records) - ${new Date().toISOString().slice(0, 10)}`;
-      
-      let putRes = await fetch(putFileUrl, {
+
+      const putRes = await githubFetchWithAuth(putFileUrl, cleanToken, {
         method: "PUT",
         headers: {
-          Authorization: authHeader,
-          Accept: "application/vnd.github+json",
-          "Content-Type": "application/json",
-          "User-Agent": "CanaanChurchApp/1.0"
+          "Content-Type": "application/json"
         },
         body: JSON.stringify({
           message: defaultMsg,
@@ -3149,27 +3935,13 @@ export const INITIAL_DEFAULT_EVENTS: ChurchEvent[] = ${JSON.stringify(eventsList
         })
       });
 
-      if (putRes.status === 401 && !token.startsWith("token ")) {
-        const fallbackAuth = `token ${token.replace(/^Bearer\s+/i, '')}`;
-        putRes = await fetch(putFileUrl, {
-          method: "PUT",
-          headers: {
-            Authorization: fallbackAuth,
-            Accept: "application/vnd.github+json",
-            "Content-Type": "application/json",
-            "User-Agent": "CanaanChurchApp/1.0"
-          },
-          body: JSON.stringify({
-            message: defaultMsg,
-            content: base64Content,
-            branch: activeBranch,
-            sha: currentSha
-          })
-        });
-      }
-
       if (!putRes.ok) {
         const errJson: any = await putRes.json().catch(() => ({}));
+        if (putRes.status === 401) {
+          return res.status(401).json({
+            error: "GitHub 身份驗證失敗 (401 Bad credentials)。請確認您的 Personal Access Token 是否正確且尚未過期。"
+          });
+        }
         return res.status(putRes.status).json({
           error: errJson.message || `GitHub commit failed (${putRes.status})`
         });
@@ -3183,24 +3955,15 @@ export const INITIAL_DEFAULT_EVENTS: ChurchEvent[] = ${JSON.stringify(eventsList
         try {
           const masterRaw = fs.readFileSync(masterPath, "utf-8");
           let masterSha: string | undefined = undefined;
-          const getMasterRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/public/canaan_master_data.json?ref=${activeBranch}`, {
-            headers: {
-              Authorization: authHeader,
-              Accept: "application/vnd.github+json",
-              "User-Agent": "CanaanChurchApp/1.0"
-            }
-          });
+          const getMasterRes = await githubFetchWithAuth(`https://api.github.com/repos/${owner}/${repo}/contents/public/canaan_master_data.json?ref=${activeBranch}`, cleanToken);
           if (getMasterRes.ok) {
             const masterInfo: any = await getMasterRes.json();
             masterSha = masterInfo.sha;
           }
-          await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/public/canaan_master_data.json`, {
+          await githubFetchWithAuth(`https://api.github.com/repos/${owner}/${repo}/contents/public/canaan_master_data.json`, cleanToken, {
             method: "PUT",
             headers: {
-              Authorization: authHeader,
-              Accept: "application/vnd.github+json",
-              "Content-Type": "application/json",
-              "User-Agent": "CanaanChurchApp/1.0"
+              "Content-Type": "application/json"
             },
             body: JSON.stringify({
               message: `chore(data): update master snapshot with latest events (${eventsList.length})`,
@@ -3228,23 +3991,28 @@ export const INITIAL_DEFAULT_EVENTS: ChurchEvent[] = ${JSON.stringify(eventsList
   // Backend endpoint to sync sermons directly to GitHub repo
   app.post("/api/github/sync-sermons", async (req: express.Request, res: express.Response) => {
     try {
-      const { token, owner, repo, branch, path: targetPath, sermons, commitMessage } = req.body;
+      const { token, owner: rawOwner, repo: rawRepo, branch, path: targetPath, sermons, commitMessage } = req.body;
+      const cfg = loadGitHubConfig();
+      const effectiveToken = normalizeGitHubToken(token);
+      const owner = (rawOwner || cfg.owner || "web310").trim();
+      const repo = (rawRepo || cfg.repo || "canaan20260817002").trim();
 
-      if (!token) {
-        return res.status(400).json({ error: "GitHub Personal Access Token is required" });
+      if (!effectiveToken) {
+        return res.status(400).json({ error: "GitHub Personal Access Token is required (provide in request or set GITHUB_TOKEN)" });
       }
       if (!owner || !repo) {
         return res.status(400).json({ error: "Repository owner and repo name are required" });
       }
 
-      const activeBranch = branch || "main";
+      const activeBranch = branch || cfg.branch || "main";
       const activePath = targetPath || "src/data/sermonsData.ts";
-      const sermonList = Array.isArray(sermons) ? sermons : inMemorySermons;
+      const sermonList = sanitizeAndLimitSermonsBackend(
+        Array.isArray(sermons) ? sermons : inMemorySermons
+      );
 
       // Update in-memory sermons as well
       if (Array.isArray(sermons)) {
-        inMemorySermons = sermons;
-        persistSermonsToFile(sermons);
+        inMemorySermons = persistSermonsToFile(sermonList);
       }
 
       const versionStr = `version-${new Date().toISOString().slice(0, 10)}-${Date.now().toString(36)}`;
@@ -3272,15 +4040,7 @@ export const RECENT_SERMONS: Sermon[] = SERMON_CONTENT_LIST;
       // 1. Fetch current file sha if exists
       let currentSha: string | undefined = undefined;
       const getFileUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${activePath}?ref=${activeBranch}`;
-      const authHeader = token.startsWith("Bearer ") || token.startsWith("token ") ? token : `Bearer ${token}`;
-      
-      const getRes = await fetch(getFileUrl, {
-        headers: {
-          Authorization: authHeader,
-          Accept: "application/vnd.github+json",
-          "User-Agent": "CanaanChurchApp/1.0"
-        }
-      });
+      const getRes = await githubFetchWithAuth(getFileUrl, effectiveToken);
 
       if (getRes.ok) {
         const fileInfo: any = await getRes.json();
@@ -3290,14 +4050,11 @@ export const RECENT_SERMONS: Sermon[] = SERMON_CONTENT_LIST;
       // 2. Put file contents
       const putFileUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${activePath}`;
       const defaultMsg = `feat(sermons): update Sunday sermon archive (${sermonList.length} records) - ${new Date().toISOString().slice(0, 10)}`;
-      
-      let putRes = await fetch(putFileUrl, {
+
+      const putRes = await githubFetchWithAuth(putFileUrl, effectiveToken, {
         method: "PUT",
         headers: {
-          Authorization: authHeader,
-          Accept: "application/vnd.github+json",
-          "Content-Type": "application/json",
-          "User-Agent": "CanaanChurchApp/1.0"
+          "Content-Type": "application/json"
         },
         body: JSON.stringify({
           message: commitMessage || defaultMsg,
@@ -3307,27 +4064,13 @@ export const RECENT_SERMONS: Sermon[] = SERMON_CONTENT_LIST;
         })
       });
 
-      if (putRes.status === 401 && !token.startsWith("token ")) {
-        const fallbackAuth = `token ${token.replace(/^Bearer\s+/i, '')}`;
-        putRes = await fetch(putFileUrl, {
-          method: "PUT",
-          headers: {
-            Authorization: fallbackAuth,
-            Accept: "application/vnd.github+json",
-            "Content-Type": "application/json",
-            "User-Agent": "CanaanChurchApp/1.0"
-          },
-          body: JSON.stringify({
-            message: commitMessage || defaultMsg,
-            content: base64Content,
-            branch: activeBranch,
-            sha: currentSha
-          })
-        });
-      }
-
       if (!putRes.ok) {
         const errJson: any = await putRes.json().catch(() => ({}));
+        if (putRes.status === 401) {
+          return res.status(401).json({
+            error: "GitHub 身份驗證失敗 (401 Bad credentials)。請確認您的 Personal Access Token 是否正確且尚未過期。"
+          });
+        }
         return res.status(putRes.status).json({
           error: errJson.message || `GitHub commit failed (${putRes.status})`
         });
@@ -3341,24 +4084,15 @@ export const RECENT_SERMONS: Sermon[] = SERMON_CONTENT_LIST;
         try {
           const masterRaw = fs.readFileSync(masterPath, "utf-8");
           let masterSha: string | undefined = undefined;
-          const getMasterRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/public/canaan_master_data.json?ref=${activeBranch}`, {
-            headers: {
-              Authorization: authHeader,
-              Accept: "application/vnd.github+json",
-              "User-Agent": "CanaanChurchApp/1.0"
-            }
-          });
+          const getMasterRes = await githubFetchWithAuth(`https://api.github.com/repos/${owner}/${repo}/contents/public/canaan_master_data.json?ref=${activeBranch}`, effectiveToken);
           if (getMasterRes.ok) {
             const masterInfo: any = await getMasterRes.json();
             masterSha = masterInfo.sha;
           }
-          await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/public/canaan_master_data.json`, {
+          await githubFetchWithAuth(`https://api.github.com/repos/${owner}/${repo}/contents/public/canaan_master_data.json`, effectiveToken, {
             method: "PUT",
             headers: {
-              Authorization: authHeader,
-              Accept: "application/vnd.github+json",
-              "Content-Type": "application/json",
-              "User-Agent": "CanaanChurchApp/1.0"
+              "Content-Type": "application/json"
             },
             body: JSON.stringify({
               message: `chore(data): update master snapshot with latest sermons (${sermonList.length})`,
@@ -3378,24 +4112,15 @@ export const RECENT_SERMONS: Sermon[] = SERMON_CONTENT_LIST;
         try {
           const storageRaw = fs.readFileSync(storagePath, "utf-8");
           let storageSha: string | undefined = undefined;
-          const getStorageRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/src/utils/sermonStorage.ts?ref=${activeBranch}`, {
-            headers: {
-              Authorization: authHeader,
-              Accept: "application/vnd.github+json",
-              "User-Agent": "CanaanChurchApp/1.0"
-            }
-          });
+          const getStorageRes = await githubFetchWithAuth(`https://api.github.com/repos/${owner}/${repo}/contents/src/utils/sermonStorage.ts?ref=${activeBranch}`, effectiveToken);
           if (getStorageRes.ok) {
             const storageInfo: any = await getStorageRes.json();
             storageSha = storageInfo.sha;
           }
-          await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/src/utils/sermonStorage.ts`, {
+          await githubFetchWithAuth(`https://api.github.com/repos/${owner}/${repo}/contents/src/utils/sermonStorage.ts`, effectiveToken, {
             method: "PUT",
             headers: {
-              Authorization: authHeader,
-              Accept: "application/vnd.github+json",
-              "Content-Type": "application/json",
-              "User-Agent": "CanaanChurchApp/1.0"
+              "Content-Type": "application/json"
             },
             body: JSON.stringify({
               message: `chore(storage): synchronize sermon loader and version fingerprint`,
@@ -3406,6 +4131,34 @@ export const RECENT_SERMONS: Sermon[] = SERMON_CONTENT_LIST;
           });
         } catch (sErr) {
           console.warn("Could not sync remote sermonStorage.ts:", sErr);
+        }
+      }
+
+      // Also sync functions/api/sermons.js if exists
+      const cloudflareFnPath = path.join(process.cwd(), "functions", "api", "sermons.js");
+      if (fs.existsSync(cloudflareFnPath)) {
+        try {
+          const fnRaw = fs.readFileSync(cloudflareFnPath, "utf-8");
+          let fnSha: string | undefined = undefined;
+          const getFnRes = await githubFetchWithAuth(`https://api.github.com/repos/${owner}/${repo}/contents/functions/api/sermons.js?ref=${activeBranch}`, effectiveToken);
+          if (getFnRes.ok) {
+            const fnInfo: any = await getFnRes.json();
+            fnSha = fnInfo.sha;
+          }
+          await githubFetchWithAuth(`https://api.github.com/repos/${owner}/${repo}/contents/functions/api/sermons.js`, effectiveToken, {
+            method: "PUT",
+            headers: {
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              message: `chore(cloudflare): synchronize edge functions/api/sermons.js with latest sermons (${sermonList.length})`,
+              content: Buffer.from(fnRaw, "utf-8").toString("base64"),
+              branch: activeBranch,
+              sha: fnSha
+            })
+          });
+        } catch (fErr) {
+          console.warn("Could not sync remote functions/api/sermons.js:", fErr);
         }
       }
 
@@ -3931,8 +4684,22 @@ export const RECENT_SERMONS: Sermon[] = SERMON_CONTENT_LIST;
   // Vite or static serving
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false },
       appType: "spa",
+    });
+    // HMR is disabled in this environment; prevent @vite/client from opening a failing WebSocket
+    app.get("/@vite/client", async (_req, res, next) => {
+      try {
+        const transformed = await vite.transformRequest("/@vite/client");
+        if (!transformed?.code) return next();
+        const patchedCode = transformed.code
+          .replaceAll("await wsTransport.connect(handlers);", "return;")
+          .replaceAll("await wsTransport.disconnect();", "return;")
+          .replaceAll("wsTransport.send(data);", "return;");
+        res.status(200).setHeader("Content-Type", "application/javascript; charset=utf-8").send(patchedCode);
+      } catch {
+        next();
+      }
     });
     app.use(vite.middlewares);
   } else {

@@ -16,6 +16,7 @@ export async function onRequestPost(context) {
     const activeBranch = branch || "main";
 
     const sermonsList = Array.isArray(data?.sermons) ? data.sermons : [];
+    const eventsList = Array.isArray(data?.events) ? data.events : [];
     const photosList = Array.isArray(data?.photos) ? data.photos : [];
     const categoriesList = Array.isArray(data?.categories) ? data.categories : [];
     const albumsList = Array.isArray(data?.albums) ? data.albums : [];
@@ -56,12 +57,25 @@ export const PRAYERS_DATA_VERSION = "${versionStr}";
 export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(prayersList, null, 2)};
 `;
 
+    const eventsTs = `import { ChurchEvent } from '../types';
+
+// ============================================================================
+// CANAAN SHIN SHENG CHRISTIAN CHURCH - EVENTS & GATHERINGS MASTER DATA
+// Auto-generated & Synced for GitHub Repository & Cloudflare Pages Deployment
+// Updated at: ${new Date().toISOString()}
+// Total Events: ${eventsList.length}
+// ============================================================================
+
+export const INITIAL_DEFAULT_EVENTS: ChurchEvent[] = ${JSON.stringify(eventsList, null, 2)};
+`;
+
     const masterBackupJson = JSON.stringify({
       app: "Canaan Shin Sheng Christian Church",
       exportedAt: new Date().toISOString(),
       version: "2.0",
       stats: {
         totalSermons: sermonsList.length,
+        totalEvents: eventsList.length,
         totalPhotos: photosList.length,
         totalCategories: categoriesList.length,
         totalAlbums: albumsList.length,
@@ -69,6 +83,7 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(prayersList, nu
       },
       data: {
         sermons: sermonsList,
+        events: eventsList,
         photos: photosList,
         categories: categoriesList,
         albums: albumsList,
@@ -77,8 +92,107 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(prayersList, nu
       }
     }, null, 2);
 
+    const cloudflareSermonsJs = `// Cloudflare Pages Function: /api/sermons
+const DEFAULT_SERMONS = ${JSON.stringify(sermonsList, null, 2)};
+
+export async function onRequestGet(context) {
+  try {
+    const url = new URL(context.request.url);
+    const assetUrl = new URL('/canaan_master_data.json', url);
+    const masterRes = context.env && context.env.ASSETS
+      ? await context.env.ASSETS.fetch(assetUrl)
+      : await fetch(assetUrl);
+    if (masterRes && masterRes.ok) {
+      const masterData = await masterRes.json();
+      if (masterData && Array.isArray(masterData.data?.sermons) && masterData.data.sermons.length > 0) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            sermons: masterData.data.sermons,
+            count: masterData.data.sermons.length,
+            source: 'canaan_master_data.json'
+          }),
+          {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json; charset=utf-8",
+              "Access-Control-Allow-Origin": "*",
+              "Cache-Control": "no-cache, no-store, must-revalidate"
+            }
+          }
+        );
+      }
+    }
+  } catch (err) {
+    console.warn("Could not read canaan_master_data.json:", err);
+  }
+
+  return new Response(
+    JSON.stringify({
+      success: true,
+      sermons: DEFAULT_SERMONS,
+      count: DEFAULT_SERMONS.length,
+      source: 'default_sermons'
+    }),
+    {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Access-Control-Allow-Origin": "*",
+        "Cache-Control": "no-cache, no-store, must-revalidate"
+      }
+    }
+  );
+}
+
+export async function onRequestPost(context) {
+  try {
+    const { sermons } = await context.request.json();
+    if (Array.isArray(sermons)) {
+      return new Response(
+        JSON.stringify({ success: true, count: sermons.length }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json; charset=utf-8" }
+        }
+      );
+    }
+    return new Response(
+      JSON.stringify({ error: "Sermons array required" }),
+      {
+        status: 400,
+        headers: { "Content-Type": "application/json; charset=utf-8" }
+      }
+    );
+  } catch (err) {
+    return new Response(
+      JSON.stringify({ error: err.message || "Failed to process sermons" }),
+      {
+        status: 500,
+        headers: { "Content-Type": "application/json; charset=utf-8" }
+      }
+    );
+  }
+}
+
+export async function onRequestOptions() {
+  return new Response(null, {
+    status: 204,
+    headers: {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type"
+    }
+  });
+}
+`;
+
     const files = [
-      ...(sermonsList.length > 0 ? [{ path: "src/data/sermonsData.ts", content: sermonsTs }] : []),
+      ...(sermonsList.length > 0 ? [
+        { path: "src/data/sermonsData.ts", content: sermonsTs },
+        { path: "functions/api/sermons.js", content: cloudflareSermonsJs }
+      ] : []),
+      ...(eventsList.length > 0 ? [{ path: "src/data/eventsData.ts", content: eventsTs }] : []),
       ...(prayersList.length > 0 ? [{ path: "src/data/prayersData.ts", content: prayersTs }] : []),
       { path: "public/canaan_master_data.json", content: masterBackupJson }
     ];

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Language } from '../types';
 import { CHURCH_INFO } from '../data/churchData';
 import { Heart, Mail, Smartphone, Check, Copy, X, Sparkles, MapPin, Building2, ThumbsUp, ShieldCheck, Clock } from 'lucide-react';
+import xmasSnowBgUrl from '../assets/images/christmas_snow_parchment_1796665789746.jpg';
 
 interface GivingProps {
   lang: Language;
@@ -356,8 +357,17 @@ export const GivingSection: React.FC<GivingProps> = ({ lang, isOpenModal = false
   }
 
   return (
-    <section id="giving" className="py-20 bg-amber-50/60 border-t border-amber-200/60">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+    <section id="giving" className="py-20 bg-[#faf7f2] border-t border-red-900/15 relative overflow-hidden">
+      <div className="absolute inset-0 pointer-events-none select-none overflow-hidden">
+        <img
+          src={xmasSnowBgUrl}
+          alt=""
+          aria-hidden="true"
+          className="w-full h-full object-cover opacity-55"
+        />
+        <div className="absolute inset-0 bg-gradient-to-b from-[#faf7f2]/75 via-[#faf7f2]/70 to-[#faf7f2]/85" />
+      </div>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
         {renderGivingContent(false)}
       </div>
     </section>

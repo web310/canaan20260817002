@@ -3,6 +3,7 @@ import { Language } from '../types';
 import { CHURCH_INFO, CHURCH_HISTORY_MILESTONES, STATEMENT_OF_FAITH } from '../data/churchData';
 import { ShieldCheck, History, BookOpen, Heart, Award, CheckCircle2, UserCheck, ArrowUpRight } from 'lucide-react';
 import fellowshipImg from '../assets/images/canaan_fellowship_1786434097997.jpg';
+import xmasSnowBgUrl from '../assets/images/christmas_snow_parchment_1796665789746.jpg';
 
 interface AboutProps {
   lang: Language;
@@ -12,8 +13,17 @@ export const AboutSection: React.FC<AboutProps> = ({ lang }) => {
   const [activeTab, setActiveTab] = useState<'welcome' | 'history' | 'faith'>('welcome');
 
   return (
-    <section id="about" className="py-20 bg-slate-50 text-slate-800">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+    <section id="about" className="py-20 bg-[#faf7f2] text-slate-800 relative overflow-hidden">
+      <div className="absolute inset-0 pointer-events-none select-none overflow-hidden">
+        <img
+          src={xmasSnowBgUrl}
+          alt=""
+          aria-hidden="true"
+          className="w-full h-full object-cover opacity-55"
+        />
+        <div className="absolute inset-0 bg-gradient-to-b from-[#faf7f2]/75 via-[#faf7f2]/70 to-[#faf7f2]/85" />
+      </div>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
         
         {/* Section Header */}
         <div className="text-center max-w-3xl mx-auto space-y-3 mb-12">

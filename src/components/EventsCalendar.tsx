@@ -5,6 +5,7 @@ import { INITIAL_DEFAULT_EVENTS } from '../data/eventsData';
 import { computeAllChurchEvents, ComputedChurchEvent } from '../utils/scheduleHelper';
 import { AdminEventModal } from './AdminEventModal';
 import { EventDetailModal } from './EventDetailModal';
+import xmasSnowBgUrl from '../assets/images/christmas_snow_parchment_1796665789746.jpg';
 import {
   Calendar,
   Clock,
@@ -410,7 +411,16 @@ export const EventsCalendar: React.FC<EventsProps> = ({
   };
 
   return (
-    <section id="events" className="py-20 bg-stone-50/80 text-stone-800 relative">
+    <section id="events" className="py-20 bg-[#faf7f2] text-stone-800 relative overflow-hidden">
+      <div className="absolute inset-0 pointer-events-none select-none overflow-hidden">
+        <img
+          src={xmasSnowBgUrl}
+          alt=""
+          aria-hidden="true"
+          className="w-full h-full object-cover opacity-55"
+        />
+        <div className="absolute inset-0 bg-gradient-to-b from-[#faf7f2]/75 via-[#faf7f2]/70 to-[#faf7f2]/85" />
+      </div>
       {/* Toast Notification */}
       {toastMessage && (
         <div className="fixed top-20 right-5 z-50 flex items-center gap-2.5 px-4 py-3 bg-stone-900 text-white rounded-2xl shadow-2xl border border-stone-700 animate-in fade-in slide-in-from-top-4 duration-300">
@@ -419,7 +429,7 @@ export const EventsCalendar: React.FC<EventsProps> = ({
         </div>
       )}
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12 relative z-10">
         {/* Section Header */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 border-b border-stone-200 pb-6">
           <div className="space-y-3 max-w-2xl">
@@ -665,7 +675,7 @@ export const EventsCalendar: React.FC<EventsProps> = ({
                         </div>
                       )}
 
-                      {(evt.imageUrl || evt.id === 'event-1788806584933' || (evt.titleZh && evt.titleZh.includes('健行'))) && (
+                      {(evt.imageUrl || evt.id === 'event-1788806584933' || (evt.locationZh && evt.locationZh.includes('Robert Ryan'))) && (
                         <div className="inline-flex items-center space-x-1 text-xs font-semibold text-amber-800 bg-amber-100/80 px-2 py-0.5 rounded-md border border-amber-200">
                           <span>🗺️</span>
                           <span>{lang === 'zh' ? '附路線地圖' : 'With Trail Map'}</span>
@@ -686,7 +696,7 @@ export const EventsCalendar: React.FC<EventsProps> = ({
                       {(() => {
                         const rawDesc = lang === 'zh' ? (evt.descriptionZh || evt.description) : (evt.description || evt.descriptionZh);
                         const isLong = rawDesc.length > 60 || rawDesc.includes('\n');
-                        const hasMap = !!(evt.imageUrl || evt.id === 'event-1788806584933' || (evt.titleZh && evt.titleZh.includes('健行')));
+                        const hasMap = !!(evt.imageUrl || evt.id === 'event-1788806584933' || (evt.locationZh && evt.locationZh.includes('Robert Ryan')));
                         // First line preview or first 50 chars
                         const previewLine = rawDesc.split('\n')[0].trim();
                         const snippet = isLong ? (previewLine.length > 55 ? previewLine.slice(0, 52).trim() : previewLine) : rawDesc;
@@ -740,40 +750,46 @@ export const EventsCalendar: React.FC<EventsProps> = ({
                     </div>
 
                     {/* Time & Location Details */}
-                    <div className="space-y-2 text-xs sm:text-sm text-stone-700 bg-stone-50/90 rounded-2xl p-3.5 border border-stone-100">
-                      <div className="flex items-center space-x-2">
-                        <Clock className="w-4 h-4 text-amber-700 shrink-0" />
-                        <span className="font-semibold text-stone-800">{lang === 'zh' ? evt.timeZh : evt.time}</span>
-                      </div>
-
-                      <div className="flex items-start space-x-2">
-                        {evt.zoomId ? (
-                          <Video className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
-                        ) : (
-                          <MapPin className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                        )}
-                        <div className="leading-snug">
-                          <div className="font-medium text-stone-800">
-                            {lang === 'zh' ? evt.locationZh : evt.location}
+                    {((evt.timeZh || evt.time) || (evt.locationZh || evt.location)) ? (
+                      <div className="space-y-2 text-xs sm:text-sm text-stone-700 bg-stone-50/90 rounded-2xl p-3.5 border border-stone-100">
+                        {(evt.timeZh || evt.time) ? (
+                          <div className="flex items-center space-x-2">
+                            <Clock className="w-4 h-4 text-amber-700 shrink-0" />
+                            <span className="font-semibold text-stone-800">{lang === 'zh' ? evt.timeZh : evt.time}</span>
                           </div>
-                          {evt.zoomId && (
-                            <div className="flex items-center space-x-2 mt-1.5">
-                              <span className="text-xs font-mono text-indigo-900 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-200">
-                                ID: {evt.zoomId}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={handleCopyZoom}
-                                className="text-xs text-indigo-700 hover:text-indigo-900 underline font-semibold flex items-center space-x-0.5"
-                              >
-                                {copiedZoom ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : null}
-                                <span>{copiedZoom ? (lang === 'zh' ? '已複製' : 'Copied') : (lang === 'zh' ? '複製ID' : 'Copy')}</span>
-                              </button>
+                        ) : null}
+
+                        {(evt.locationZh || evt.location) ? (
+                          <div className="flex items-start space-x-2">
+                            {evt.zoomId ? (
+                              <Video className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
+                            ) : (
+                              <MapPin className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                            )}
+                            <div className="leading-snug">
+                              <div className="font-medium text-stone-800">
+                                {lang === 'zh' ? evt.locationZh : evt.location}
+                              </div>
+                              {evt.zoomId && (
+                                <div className="flex items-center space-x-2 mt-1.5">
+                                  <span className="text-xs font-mono text-indigo-900 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-200">
+                                    ID: {evt.zoomId}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={handleCopyZoom}
+                                    className="text-xs text-indigo-700 hover:text-indigo-900 underline font-semibold flex items-center space-x-0.5"
+                                  >
+                                    {copiedZoom ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : null}
+                                    <span>{copiedZoom ? (lang === 'zh' ? '已複製' : 'Copied') : (lang === 'zh' ? '複製ID' : 'Copy')}</span>
+                                  </button>
+                                </div>
+                              )}
                             </div>
-                          )}
-                        </div>
+                          </div>
+                        ) : null}
                       </div>
-                    </div>
+                    ) : null}
                   </div>
 
                   {/* Actions Footer */}

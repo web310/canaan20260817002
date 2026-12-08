@@ -1,10 +1,21 @@
 import React, { useState, useEffect } from 'react';
 import { Language, Sermon } from '../types';
-import { SERMON_CONTENT_LIST, SERMONS_DATA_VERSION } from '../data/sermonsData';
-import { loadAndSyncSermons, getMasterDataFingerprint, resetSermonsToDeployedMaster } from '../utils/sermonStorage';
+import { SERMON_CONTENT_LIST, SERMONS_DATA_VERSION, INITIAL_SERMONS } from '../data/sermonsData';
+import {
+  loadAndSyncSermons,
+  getMasterDataFingerprint,
+  resetSermonsToDeployedMaster,
+  sanitizeAndLimitSermons,
+  saveCustomSermonToBackup,
+  markSermonDeletedInBackup,
+  getCustomSermonsBackup,
+  recoverSermonFromSavedBulletin,
+  MAX_SERMONS
+} from '../utils/sermonStorage';
 import { CHURCH_INFO } from '../data/churchData';
 import { SermonEditModal } from './SermonEditModal';
 import { SermonGitHubSyncModal } from './SermonGitHubSyncModal';
+import xmasGarlandBgUrl from '../assets/images/christmas_festive_garland_bg_1796665790569.jpg';
 import {
   Play,
   Video,
@@ -67,47 +78,82 @@ export const SermonArchive: React.FC<SermonProps> = ({ lang, adminEmail, onOpenG
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  // Load initial sermons: query server first (in Node.js dev environment), fallback to static/deployed master sync
+  // Load initial sermons: in production/Cloudflare environments, use compiled master data directly
   useEffect(() => {
-    fetch('/api/sermons')
-      .then(res => res.json())
-      .then(data => {
-        if (data.success && Array.isArray(data.sermons) && data.sermons.length > 0) {
-          setSermons(data.sermons);
-          try {
-            localStorage.setItem('canaan_sermons_data', JSON.stringify(data.sermons));
-            localStorage.setItem('canaan_sermons_data_version', SERMONS_DATA_VERSION);
-            localStorage.setItem('canaan_sermons_master_fingerprint', getMasterDataFingerprint());
-          } catch {}
-        } else {
-          syncWithStaticOrStorage();
-        }
-      })
-      .catch(() => {
-        syncWithStaticOrStorage();
-      });
+    // Synchronize authoritative compiled master sermons
+    setSermons(loadAndSyncSermons());
+
+    // Only query backend API when running in local full-stack server mode
+    const isDevOrCustomServer = 
+      typeof window !== 'undefined' && 
+      (window.location.hostname === 'localhost' || 
+       window.location.hostname === '127.0.0.1' || 
+       window.location.hostname.includes('run.app'));
+
+    if (isDevOrCustomServer) {
+      fetch('/api/sermons')
+        .then(res => res.json())
+        .then(data => {
+          if (data.success && Array.isArray(data.sermons) && data.sermons.length > 0) {
+            const masterList = INITIAL_SERMONS;
+            const serverLatestDate = data.sermons[0]?.date || '';
+
+            const customBackup = getCustomSermonsBackup();
+            const bulletinRecovered = recoverSermonFromSavedBulletin();
+            const localCurrent = loadAndSyncSermons();
+            const localNewer = localCurrent.filter(
+              s => s.date && (!serverLatestDate || s.date > serverLatestDate)
+            );
+
+            const extraLocal = [
+              ...customBackup,
+              ...localNewer,
+              ...(bulletinRecovered ? [bulletinRecovered] : [])
+            ];
+
+            const mergedRaw = [...extraLocal, ...data.sermons];
+            const reconciled: Sermon[] = mergedRaw.map((s: Sermon) => {
+              const master = masterList.find(m => m.id === s.id || m.date === s.date);
+              if (master && !extraLocal.some(e => e.date === s.date)) {
+                return {
+                  ...s,
+                  showVideo: master.showVideo === false ? false : Boolean(s.showVideo),
+                  showAudio: master.showAudio === false ? false : Boolean(s.showAudio)
+                };
+              }
+              return s;
+            });
+
+            const capped = sanitizeAndLimitSermons(reconciled);
+            setSermons(capped);
+            try {
+              localStorage.setItem('canaan_sermons_data', JSON.stringify(capped));
+              localStorage.setItem('canaan_sermons_data_version', SERMONS_DATA_VERSION);
+              localStorage.setItem('canaan_sermons_master_fingerprint', getMasterDataFingerprint());
+            } catch {}
+
+            // If local browser had a newer uploaded sermon missing from backend, push it back to server automatically
+            const hasRecoveredNewer = capped.some(
+              s => s.date && !data.sermons.some((srv: Sermon) => srv.date === s.date)
+            );
+            if (hasRecoveredNewer) {
+              fetch('/api/sermons', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ sermons: capped })
+              }).catch(() => {});
+            }
+          }
+        })
+        .catch(() => {
+          // ignore error and keep authoritative master sermons
+        });
+    }
   }, []);
 
   const syncWithStaticOrStorage = () => {
-    // In static environment (like Cloudflare Pages), check /canaan_master_data.json
-    fetch(`/canaan_master_data.json?t=${Date.now()}`)
-      .then(res => res.json())
-      .then(json => {
-        if (json?.data?.sermons && Array.isArray(json.data.sermons) && json.data.sermons.length > 0) {
-          const masterList: Sermon[] = json.data.sermons;
-          setSermons(masterList);
-          try {
-            localStorage.setItem('canaan_sermons_data', JSON.stringify(masterList));
-            localStorage.setItem('canaan_sermons_data_version', SERMONS_DATA_VERSION);
-            localStorage.setItem('canaan_sermons_master_fingerprint', getMasterDataFingerprint());
-          } catch {}
-          return;
-        }
-        setSermons(loadAndSyncSermons());
-      })
-      .catch(() => {
-        setSermons(loadAndSyncSermons());
-      });
+    // In static environments (such as Cloudflare Pages), load directly from authoritative compiled master data
+    setSermons(loadAndSyncSermons());
   };
 
   const handleOpenSermon = (sermon: Sermon, preferredTab?: 'video' | 'audio' | 'notes') => {
@@ -133,7 +179,8 @@ export const SermonArchive: React.FC<SermonProps> = ({ lang, adminEmail, onOpenG
   useEffect(() => {
     const handleSermonsUpdated = (e: any) => {
       if (e.detail?.allSermons && Array.isArray(e.detail.allSermons)) {
-        setSermons(e.detail.allSermons);
+        const sanitized = sanitizeAndLimitSermons(e.detail.allSermons);
+        setSermons(sanitized);
         if (e.detail.newSermon) {
           setSelectedSermon(e.detail.newSermon);
           showToast(lang === 'zh' ? `已同步最新主日講道：「${e.detail.newSermon.titleZh}」` : `New sermon synced: "${e.detail.newSermon.titleZh}"`);
@@ -155,20 +202,21 @@ export const SermonArchive: React.FC<SermonProps> = ({ lang, adminEmail, onOpenG
   };
 
   const syncSermonList = (newList: Sermon[], msg?: string) => {
-    setSermons(newList);
+    const cappedList = sanitizeAndLimitSermons(newList);
+    setSermons(cappedList);
     try {
-      localStorage.setItem('canaan_sermons_data', JSON.stringify(newList));
+      localStorage.setItem('canaan_sermons_data', JSON.stringify(cappedList));
     } catch {}
 
     fetch('/api/sermons', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sermons: newList })
+      body: JSON.stringify({ sermons: cappedList })
     }).catch(e => console.warn("Backend sermon sync error:", e));
 
     window.dispatchEvent(
       new CustomEvent('canaan_sermons_updated', {
-        detail: { allSermons: newList }
+        detail: { allSermons: cappedList }
       })
     );
 
@@ -225,27 +273,18 @@ export const SermonArchive: React.FC<SermonProps> = ({ lang, adminEmail, onOpenG
   };
 
   const handleSaveSermon = (savedSermon: Sermon) => {
-    let updatedList: Sermon[] = [];
-    setSermons(prev => {
-      const exists = prev.some(s => s.id === savedSermon.id || s.date === savedSermon.date);
-      if (exists) {
-        updatedList = prev.map(s => (s.id === savedSermon.id || s.date === savedSermon.date) ? { ...s, ...savedSermon, id: s.id } : s);
-      } else {
-        // Prepend new sermon to top of list
-        updatedList = [savedSermon, ...prev];
-      }
-      return updatedList;
-    });
+    // 1. Remove existing duplicate sermon with the same id OR date
+    const filtered = sermons.filter(s => s.id !== savedSermon.id && s.date !== savedSermon.date);
+    // 2. Prepend savedSermon, sort by date descending, and enforce strictly top 9
+    const fullList = sanitizeAndLimitSermons([savedSermon, ...filtered]);
+
+    setSermons(fullList);
+    saveCustomSermonToBackup(savedSermon);
 
     // Update currently viewed sermon if it's open
     if (selectedSermon && (selectedSermon.id === savedSermon.id || selectedSermon.date === savedSermon.date)) {
       setSelectedSermon(savedSermon);
     }
-
-    // Determine updated list reliably from current sermons state
-    const fullList = sermons.some(s => s.id === savedSermon.id || s.date === savedSermon.date)
-      ? sermons.map(s => (s.id === savedSermon.id || s.date === savedSermon.date) ? { ...s, ...savedSermon, id: s.id } : s)
-      : [savedSermon, ...sermons];
 
     try {
       localStorage.setItem('canaan_sermons_data', JSON.stringify(fullList));
@@ -266,7 +305,7 @@ export const SermonArchive: React.FC<SermonProps> = ({ lang, adminEmail, onOpenG
       })
     );
 
-    showToast(lang === 'zh' ? `講道「${savedSermon.titleZh || savedSermon.title}」已成功儲存並同步至代碼檔案！` : `Sermon saved and file synced!`);
+    showToast(lang === 'zh' ? `講道「${savedSermon.titleZh || savedSermon.title}」已成功儲存（保持最新時間的 9 篇講道）！` : `Sermon saved (strictly maintaining 9 most recent sermons)!`);
   };
 
   const handleToggleVisibility = (sermonId: string, type: 'video' | 'audio') => {
@@ -301,8 +340,10 @@ export const SermonArchive: React.FC<SermonProps> = ({ lang, adminEmail, onOpenG
   };
 
   const handleDeleteSermon = (sermonId: string) => {
-    const remainingSermons = sermons.filter(s => s.id !== sermonId);
-    
+    const target = sermons.find(s => s.id === sermonId);
+    const remainingSermons = sanitizeAndLimitSermons(sermons.filter(s => s.id !== sermonId));
+    markSermonDeletedInBackup(sermonId, target?.date);
+
     // Update React state
     setSermons(remainingSermons);
     try {
@@ -379,8 +420,17 @@ export const SermonArchive: React.FC<SermonProps> = ({ lang, adminEmail, onOpenG
   };
 
   return (
-    <section id="sermons" className="py-20 bg-slate-900 text-white relative">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
+    <section id="sermons" className="py-20 bg-[#05140e] text-white relative overflow-hidden">
+      <div className="absolute inset-0 pointer-events-none select-none overflow-hidden">
+        <img
+          src={xmasGarlandBgUrl}
+          alt=""
+          aria-hidden="true"
+          className="w-full h-full object-cover opacity-25"
+        />
+        <div className="absolute inset-0 bg-gradient-to-b from-[#05140e]/90 via-[#081c14]/75 to-[#05140e]/95" />
+      </div>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10 relative z-10">
         
         {/* Toast Notification */}
         {toastMsg && (
@@ -432,23 +482,30 @@ export const SermonArchive: React.FC<SermonProps> = ({ lang, adminEmail, onOpenG
 
           {/* Search Box & Admin Add Sermon Action */}
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full md:w-auto">
+            {/* GitHub Sermons Sync Button - Direct access for updating Sunday sermons */}
+            <button
+              type="button"
+              onClick={() => setIsGitHubModalOpen(true)}
+              className="bg-slate-800/90 hover:bg-slate-750 text-amber-400 hover:text-amber-300 px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center space-x-1.5 shadow-md border border-amber-500/40 hover:border-amber-400 transition-all shrink-0 cursor-pointer"
+              title={lang === 'zh' ? '同步主日講道最新 9 筆記錄至 GitHub 倉庫 (canaannewlife/canaan-shin-sheng-church)' : 'Sync Sunday Sermons Archive to GitHub Repo'}
+            >
+              <Github className="w-4 h-4 text-amber-400" />
+              <span>{lang === 'zh' ? '講道 GitHub 同步' : 'Sync Sermons to GitHub'}</span>
+            </button>
+
             {adminEmail && (
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (onOpenGlobalSync) {
-                      onOpenGlobalSync();
-                    } else {
-                      setIsGitHubModalOpen(true);
-                    }
-                  }}
-                  className="bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center space-x-1.5 shadow-lg transition-all shrink-0 border border-amber-400"
-                  title={lang === 'zh' ? '一鍵將講道、相片、週報與所有資料同步至 GitHub' : 'Sync All Church Data to GitHub'}
-                >
-                  <Github className="w-4 h-4 text-slate-950" />
-                  <span>{lang === 'zh' ? '🚀 一鍵 GitHub 同步' : '🚀 Sync to GitHub'}</span>
-                </button>
+                {onOpenGlobalSync && (
+                  <button
+                    type="button"
+                    onClick={onOpenGlobalSync}
+                    className="bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center space-x-1.5 shadow-lg transition-all shrink-0 border border-amber-400 cursor-pointer"
+                    title={lang === 'zh' ? '管理員專屬：一鍵將講道、相片、週報與所有資料同步至 GitHub' : 'Admin: Sync All Church Data to GitHub'}
+                  >
+                    <Github className="w-4 h-4 text-slate-950" />
+                    <span>{lang === 'zh' ? '🚀 全站 GitHub 同步' : '🚀 Sync All to GitHub'}</span>
+                  </button>
+                )}
 
                 <button
                   type="button"

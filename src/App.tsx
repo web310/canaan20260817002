@@ -19,6 +19,7 @@ import { AdminLoginModal } from './components/AdminLoginModal';
 import { GlobalGitHubSyncModal } from './components/GlobalGitHubSyncModal';
 import { EmailJSConfigModal } from './components/EmailJSConfigModal';
 import { SMTPConfigModal } from './components/SMTPConfigModal';
+import { ChristmasBackdrop } from './components/ChristmasBackdrop';
 import { Github, FileText, ShieldCheck, Mail, Server } from 'lucide-react';
 
 export default function App() {
@@ -45,7 +46,8 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-800 font-sans antialiased flex flex-col">
+    <div className="min-h-screen bg-[#faf7f2] text-slate-800 font-sans antialiased flex flex-col relative">
+      <ChristmasBackdrop />
       {/* Sticky Header Navigation */}
       <Navbar
         lang={lang}

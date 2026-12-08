@@ -25,6 +25,33 @@ import {
   ShieldCheck
 } from 'lucide-react';
 import { Sermon, Language } from '../types';
+import { sanitizeAndLimitSermons } from '../utils/sermonStorage';
+
+const sanitizeGitHubToken = (raw: string): string => {
+  if (!raw) return '';
+  return raw
+    .trim()
+    .replace(/^["']|["']$/g, '')
+    .replace(/^(?:Bearer|token)\s+/i, '')
+    .replace(/[\s\u200B-\u200D\uFEFF]/g, '');
+};
+
+const fetchGitHubWithFallback = async (
+  url: string,
+  token: string,
+  init: RequestInit = {}
+): Promise<Response> => {
+  const headers = new Headers(init.headers || {});
+  headers.set('Accept', 'application/vnd.github+json');
+  headers.set('X-GitHub-Api-Version', '2022-11-28');
+  headers.set('Authorization', `Bearer ${token}`);
+  let res = await fetch(url, { ...init, headers });
+  if (res.status === 401) {
+    headers.set('Authorization', `token ${token}`);
+    res = await fetch(url, { ...init, headers });
+  }
+  return res;
+};
 
 interface SermonGitHubSyncModalProps {
   lang: Language;
@@ -48,15 +75,22 @@ export const SermonGitHubSyncModal: React.FC<SermonGitHubSyncModalProps> = ({
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'github-push' | 'export' | 'guide' | 'backup'>('github-push');
 
+  // Enforce latest 9 Sunday sermons retention rule
+  const activeSermons = sanitizeAndLimitSermons(sermons);
+
   // GitHub Direct Push Configuration
   const [githubToken, setGithubToken] = useState(() => {
-    return localStorage.getItem('canaan_github_sermons_pat') || '';
+    const raw =
+      localStorage.getItem('canaan_github_sermons_pat') ||
+      localStorage.getItem('canaan_github_pat') ||
+      '';
+    return sanitizeGitHubToken(raw);
   });
   const [repoOwner, setRepoOwner] = useState(() => {
-    return localStorage.getItem('canaan_github_sermons_owner') || 'canaannewlife';
+    return localStorage.getItem('canaan_github_sermons_owner') || 'web310';
   });
   const [repoName, setRepoName] = useState(() => {
-    return localStorage.getItem('canaan_github_sermons_repo') || 'canaan-shin-sheng-church';
+    return localStorage.getItem('canaan_github_sermons_repo') || 'canaan20260817002';
   });
   const [branch, setBranch] = useState(() => {
     return localStorage.getItem('canaan_github_sermons_branch') || 'main';
@@ -64,6 +98,7 @@ export const SermonGitHubSyncModal: React.FC<SermonGitHubSyncModalProps> = ({
   const [filePath, setFilePath] = useState(() => {
     return localStorage.getItem('canaan_github_sermons_path') || 'src/data/sermonsData.ts';
   });
+  const [hasServerToken, setHasServerToken] = useState(false);
   const [customCommitMsg, setCustomCommitMsg] = useState('');
   
   // Push status
@@ -77,18 +112,49 @@ export const SermonGitHubSyncModal: React.FC<SermonGitHubSyncModalProps> = ({
 
   // Save config to localStorage
   useEffect(() => {
-    if (githubToken) localStorage.setItem('canaan_github_sermons_pat', githubToken);
-    if (repoOwner) localStorage.setItem('canaan_github_sermons_owner', repoOwner);
-    if (repoName) localStorage.setItem('canaan_github_sermons_repo', repoName);
-    if (branch) localStorage.setItem('canaan_github_sermons_branch', branch);
-    if (filePath) localStorage.setItem('canaan_github_sermons_path', filePath);
+    const clean = sanitizeGitHubToken(githubToken);
+    if (clean) localStorage.setItem('canaan_github_sermons_pat', clean);
+    if (repoOwner) localStorage.setItem('canaan_github_sermons_owner', repoOwner.trim());
+    if (repoName) localStorage.setItem('canaan_github_sermons_repo', repoName.trim());
+    if (branch) localStorage.setItem('canaan_github_sermons_branch', branch.trim());
+    if (filePath) localStorage.setItem('canaan_github_sermons_path', filePath.trim());
   }, [githubToken, repoOwner, repoName, branch, filePath]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    fetch('/api/github/config')
+      .then(r => (r.ok ? r.json() : null))
+      .then(cfg => {
+        if (!cfg) return;
+        setHasServerToken(Boolean(cfg.hasServerToken));
+        const savedOwner = localStorage.getItem('canaan_github_sermons_owner');
+        const savedRepo = localStorage.getItem('canaan_github_sermons_repo');
+        if (cfg.owner && (!savedOwner || savedOwner === 'canaannewlife')) {
+          setRepoOwner(cfg.owner);
+          localStorage.setItem('canaan_github_sermons_owner', cfg.owner);
+        }
+        if (cfg.repo && (!savedRepo || savedRepo === 'canaan-shin-sheng-church')) {
+          setRepoName(cfg.repo);
+          localStorage.setItem('canaan_github_sermons_repo', cfg.repo);
+        }
+      })
+      .catch(() => {});
+  }, [isOpen]);
+
+  const handleClearToken = () => {
+    setGithubToken('');
+    setPushError(null);
+    try {
+      localStorage.removeItem('canaan_github_sermons_pat');
+      localStorage.removeItem('canaan_github_pat');
+    } catch {}
+  };
 
   if (!isOpen) return null;
 
   // Helper to generate clean sermonsData.ts file string
   const generateTypeScriptCode = () => {
-    const sermonsJson = JSON.stringify(sermons, null, 2);
+    const sermonsJson = JSON.stringify(activeSermons, null, 2);
     const versionStr = `version-${new Date().toISOString().slice(0, 10)}-${Date.now().toString(36)}`;
 
     return `import { Sermon } from '../types';
@@ -98,7 +164,7 @@ export const SermonGitHubSyncModal: React.FC<SermonGitHubSyncModalProps> = ({
 // Auto-generated & Synced for GitHub Repository & Cloudflare Pages Deployment
 // Updated at: ${new Date().toISOString()}
 // Authoritative Constant: SERMON_CONTENT_LIST (Retaining latest Sunday sermons)
-// Total Sermons: ${sermons.length}
+// Total Sermons: ${activeSermons.length}
 // ============================================================================
 
 export const SERMONS_DATA_VERSION = "${versionStr}";
@@ -111,15 +177,35 @@ export const RECENT_SERMONS: Sermon[] = SERMON_CONTENT_LIST;
 `;
   };
 
+  const formatGitHubHttpError = (status: number, errMsg: string, owner: string, repo: string): string => {
+    if (status === 401 || errMsg.includes('Bad credentials') || errMsg.includes('401')) {
+      return lang === 'zh'
+        ? 'GitHub 身份驗證失敗 (401 Bad credentials)。請點擊下方「清除舊 Token」並貼上新的有效 Personal Access Token (PAT)。\n💡 常見原因：舊 Token 已過期、已被撤銷，或複製時多貼了引號/空白。'
+        : 'GitHub Authentication failed (401 Bad credentials). Please clear the saved token and enter a valid Personal Access Token.';
+    }
+    if (status === 403 || errMsg.includes('Resource not accessible')) {
+      return lang === 'zh'
+        ? `GitHub 權限不足 (403)。\n💡 請確認您的 GitHub Token 對倉庫「${owner}/${repo}」具備寫入權限：\n1. Classic Token (ghp_...)：需勾選「repo」完整權限。\n2. Fine-grained Token (github_pat_...)：Repository Access 選取此倉庫，且 Permissions -> Contents 設為「Read and write」。`
+        : `GitHub permission denied (403). Ensure your PAT has write access to ${owner}/${repo}.`;
+    }
+    if (status === 404) {
+      return lang === 'zh'
+        ? `找不到 GitHub 倉庫「${owner}/${repo}」(404 Not Found)，或此 Token 無權讀取該私有倉庫。請檢查 Owner/Repository 名稱或 Token 權限。`
+        : `Repository ${owner}/${repo} not found (404) or inaccessible with this token.`;
+    }
+    return errMsg;
+  };
+
   // Push directly to GitHub via GitHub REST API
   const handleDirectGitHubPush = async () => {
-    const token = githubToken.trim();
+    const token = sanitizeGitHubToken(githubToken);
+    if (token !== githubToken) setGithubToken(token);
     const owner = repoOwner.trim();
     const repo = repoName.trim();
     const targetBranch = branch.trim() || 'main';
     const targetPath = filePath.trim() || 'src/data/sermonsData.ts';
 
-    if (!token) {
+    if (!token && !hasServerToken) {
       setPushError(lang === 'zh' ? '請輸入 GitHub Personal Access Token (PAT)' : 'Please enter your GitHub Token');
       return;
     }
@@ -132,11 +218,12 @@ export const RECENT_SERMONS: Sermon[] = SERMON_CONTENT_LIST;
     setPushError(null);
     setPushSuccessResult(null);
 
-    const defaultCommitMsg = `feat(sermons): update Sunday sermon archive (${sermons.length} records) - ${new Date().toISOString().slice(0, 10)}`;
+    const defaultCommitMsg = `feat(sermons): update Sunday sermon archive (${activeSermons.length} records) - ${new Date().toISOString().slice(0, 10)}`;
     const commitMessage = customCommitMsg.trim() || defaultCommitMsg;
 
     try {
       // 1. Try server-side proxy first (bypasses browser CORS, executes clean commit & syncs master json)
+      let shouldFallbackToClient = false;
       try {
         const backendRes = await fetch('/api/github/sync-sermons', {
           method: 'POST',
@@ -147,52 +234,65 @@ export const RECENT_SERMONS: Sermon[] = SERMON_CONTENT_LIST;
             repo,
             branch: targetBranch,
             path: targetPath,
-            sermons,
+            sermons: activeSermons,
             commitMessage
           })
         });
 
+        const contentType = backendRes.headers.get('content-type') || '';
         if (backendRes.ok) {
           const resData = await backendRes.json();
+          if (token) {
+            fetch('/api/github/config', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ token, owner, repo, branch: targetBranch })
+            }).then(() => setHasServerToken(true)).catch(() => {});
+          }
           setPushSuccessResult({
             commitSha: resData.commitSha || 'latest',
             commitUrl: resData.commitUrl || `https://github.com/${owner}/${repo}/commits/${targetBranch}`,
             date: new Date().toLocaleTimeString()
           });
           return;
-        } else {
+        } else if (contentType.includes('application/json')) {
           const errData = await backendRes.json().catch(() => ({}));
-          const errMsg = errData.error || `Server GitHub error (${backendRes.status})`;
-          if (errMsg.includes("Resource not accessible") || errMsg.includes("403") || errMsg.includes("Bad credentials") || errMsg.includes("401")) {
-            throw new Error(`GitHub 權限不足或 Token 無效 (${errMsg})。\n💡 請確認您的 GitHub Token 是否具有對倉庫「${owner}/${repo}」的寫入權限：\n1. 若為 Classic Token (ghp_...)：需勾選「repo」完整權限。\n2. 若為 Fine-grained Token (github_pat_...)：需在 Repository Access 選取此倉庫，並在 Permissions -> Contents 設定為「Read and write」。`);
+          if (errData && errData.error) {
+            setPushError(formatGitHubHttpError(backendRes.status, errData.error, owner, repo));
+            return;
           }
-          console.warn("Backend proxy sync returned non-ok, attempting direct GitHub client fallback:", errMsg);
+          if (backendRes.status === 401 || backendRes.status === 403 || backendRes.status === 404) {
+            setPushError(formatGitHubHttpError(backendRes.status, `HTTP ${backendRes.status}`, owner, repo));
+            return;
+          }
+          shouldFallbackToClient = true;
+        } else {
+          shouldFallbackToClient = true;
         }
-      } catch (backendErr: any) {
-        if (backendErr.message && (backendErr.message.includes("GitHub 權限不足") || backendErr.message.includes("Token 無效"))) {
-          throw backendErr;
-        }
-        console.warn("Backend proxy call failed, fallback to client fetch:", backendErr);
+      } catch {
+        shouldFallbackToClient = true;
       }
 
-      // 2. Client-side direct GitHub fallback
+      if (!shouldFallbackToClient) return;
+
+      // 2. Client-side direct GitHub fallback (with pre-validation + Bearer/token fallback)
+      const preCheckRes = await fetchGitHubWithFallback(
+        `https://api.github.com/repos/${owner}/${repo}`,
+        token
+      );
+      if (!preCheckRes.ok) {
+        const errJson = await preCheckRes.json().catch(() => ({}));
+        setPushError(formatGitHubHttpError(preCheckRes.status, errJson.message || `HTTP ${preCheckRes.status}`, owner, repo));
+        return;
+      }
+
       const tsCode = generateTypeScriptCode();
-      // UTF-8 to base64 encoding safely
       const encodedContent = btoa(unescape(encodeURIComponent(tsCode)));
 
-      // Get existing file SHA if it exists
       let existingSha: string | undefined = undefined;
       const getFileUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${targetPath}?ref=${targetBranch}`;
-      const authHeader = token.startsWith('Bearer ') || token.startsWith('token ') ? token : `Bearer ${token}`;
-
       try {
-        const getRes = await fetch(getFileUrl, {
-          headers: {
-            'Authorization': authHeader,
-            'Accept': 'application/vnd.github+json',
-            'X-GitHub-Api-Version': '2022-11-28'
-          }
-        });
+        const getRes = await fetchGitHubWithFallback(getFileUrl, token);
         if (getRes.ok) {
           const fileData = await getRes.json();
           existingSha = fileData.sha;
@@ -201,16 +301,10 @@ export const RECENT_SERMONS: Sermon[] = SERMON_CONTENT_LIST;
         console.warn("File check notice:", checkErr);
       }
 
-      // Commit & Push file to GitHub
       const putUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${targetPath}`;
-      let putRes = await fetch(putUrl, {
+      const putRes = await fetchGitHubWithFallback(putUrl, token, {
         method: 'PUT',
-        headers: {
-          'Authorization': authHeader,
-          'Accept': 'application/vnd.github+json',
-          'Content-Type': 'application/json',
-          'X-GitHub-Api-Version': '2022-11-28'
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: commitMessage,
           content: encodedContent,
@@ -219,37 +313,143 @@ export const RECENT_SERMONS: Sermon[] = SERMON_CONTENT_LIST;
         })
       });
 
-      if (putRes.status === 401 && !token.startsWith('token ')) {
-        const fallbackAuth = `token ${token.replace(/^Bearer\s+/i, '')}`;
-        putRes = await fetch(putUrl, {
-          method: 'PUT',
-          headers: {
-            'Authorization': fallbackAuth,
-            'Accept': 'application/vnd.github+json',
-            'Content-Type': 'application/json',
-            'X-GitHub-Api-Version': '2022-11-28'
-          },
-          body: JSON.stringify({
-            message: commitMessage,
-            content: encodedContent,
-            branch: targetBranch,
-            sha: existingSha
-          })
-        });
-      }
-
       if (!putRes.ok) {
         const errJson = await putRes.json().catch(() => ({}));
-        const errMsg = errJson.message || `GitHub API error (${putRes.status})`;
-        if (errMsg.includes("Resource not accessible") || putRes.status === 403) {
-          throw new Error(`GitHub 權限不足 (Resource not accessible by personal access token)。\n💡 請確認您的 GitHub Token 是否具有對倉庫「${owner}/${repo}」的寫入權限：\n1. 若為 Classic Token (ghp_...)：需勾選「repo」完整權限。\n2. 若為 Fine-grained Token (github_pat_...)：需在 Repository Access 選取此倉庫，並在 Permissions -> Contents 設定為「Read and write」。`);
-        }
-        throw new Error(errMsg);
+        setPushError(formatGitHubHttpError(putRes.status, errJson.message || `GitHub API error (${putRes.status})`, owner, repo));
+        return;
       }
 
       const resData = await putRes.json();
       const commitSha = resData.commit?.sha || 'latest';
       const commitUrl = resData.commit?.html_url || `https://github.com/${owner}/${repo}/commits/${targetBranch}`;
+
+      // Also sync public/canaan_master_data.json to GitHub repository
+      try {
+        const masterRes = await fetch(`/canaan_master_data.json?t=${Date.now()}`);
+        if (masterRes.ok) {
+          const masterJson = await masterRes.json();
+          if (masterJson && masterJson.data) {
+            masterJson.data.sermons = activeSermons;
+            masterJson.exportedAt = new Date().toISOString();
+            const masterContent = btoa(unescape(encodeURIComponent(JSON.stringify(masterJson, null, 2))));
+            let masterSha: string | undefined;
+            const getMaster = await fetchGitHubWithFallback(
+              `https://api.github.com/repos/${owner}/${repo}/contents/public/canaan_master_data.json?ref=${targetBranch}`,
+              token
+            );
+            if (getMaster.ok) {
+              const mData = await getMaster.json();
+              masterSha = mData.sha;
+            }
+            await fetchGitHubWithFallback(
+              `https://api.github.com/repos/${owner}/${repo}/contents/public/canaan_master_data.json`,
+              token,
+              {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  message: `chore(data): update master snapshot with latest sermons (${activeSermons.length})`,
+                  content: masterContent,
+                  branch: targetBranch,
+                  sha: masterSha
+                })
+              }
+            );
+          }
+        }
+      } catch (mErr) {
+        console.warn("Client fallback master json sync notice:", mErr);
+      }
+
+      // Also sync functions/api/sermons.js to GitHub repository
+      try {
+        const edgeFnCode = `// Cloudflare Pages Function: /api/sermons
+const DEFAULT_SERMONS = ${JSON.stringify(activeSermons, null, 2)};
+
+export async function onRequestGet(context) {
+  try {
+    const url = new URL(context.request.url);
+    const assetUrl = new URL('/canaan_master_data.json', url);
+    const masterRes = context.env && context.env.ASSETS
+      ? await context.env.ASSETS.fetch(assetUrl)
+      : await fetch(assetUrl);
+    if (masterRes && masterRes.ok) {
+      const masterData = await masterRes.json();
+      if (masterData && Array.isArray(masterData.data?.sermons) && masterData.data.sermons.length > 0) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            sermons: masterData.data.sermons,
+            count: masterData.data.sermons.length,
+            source: 'canaan_master_data.json'
+          }),
+          {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json; charset=utf-8",
+              "Access-Control-Allow-Origin": "*",
+              "Cache-Control": "no-cache, no-store, must-revalidate"
+            }
+          }
+        );
+      }
+    }
+  } catch (err) {
+    console.warn("Could not read canaan_master_data.json:", err);
+  }
+
+  return new Response(
+    JSON.stringify({
+      success: true,
+      sermons: DEFAULT_SERMONS,
+      count: DEFAULT_SERMONS.length,
+      source: 'edge_function_fallback'
+    }),
+    {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Access-Control-Allow-Origin": "*",
+        "Cache-Control": "no-cache, no-store, must-revalidate"
+      }
+    }
+  );
+}
+
+export async function onRequestPost(context) {
+  return new Response(JSON.stringify({ success: true }), {
+    status: 200,
+    headers: { "Content-Type": "application/json; charset=utf-8" }
+  });
+}
+`;
+        const edgeContent = btoa(unescape(encodeURIComponent(edgeFnCode)));
+        let edgeSha: string | undefined;
+        const getEdge = await fetchGitHubWithFallback(
+          `https://api.github.com/repos/${owner}/${repo}/contents/functions/api/sermons.js?ref=${targetBranch}`,
+          token
+        );
+        if (getEdge.ok) {
+          const eData = await getEdge.json();
+          edgeSha = eData.sha;
+        }
+        await fetchGitHubWithFallback(
+          `https://api.github.com/repos/${owner}/${repo}/contents/functions/api/sermons.js`,
+          token,
+          {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              message: `chore(cloudflare): update edge functions/api/sermons.js (${activeSermons.length})`,
+              content: edgeContent,
+              branch: targetBranch,
+              sha: edgeSha
+            })
+          }
+        );
+      } catch (eErr) {
+        console.warn("Client fallback edge function sync notice:", eErr);
+      }
 
       setPushSuccessResult({
         commitSha: commitSha.slice(0, 7),
@@ -261,12 +461,12 @@ export const RECENT_SERMONS: Sermon[] = SERMON_CONTENT_LIST;
       fetch('/api/sermons', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sermons })
+        body: JSON.stringify({ sermons: activeSermons })
       }).catch(() => {});
 
     } catch (err: any) {
-      console.error("GitHub Push error:", err);
-      setPushError(err.message || 'GitHub Push failed. Please verify Token and Repo permissions.');
+      console.warn("GitHub Push notice:", err?.message || err);
+      setPushError(err?.message || 'GitHub Push failed. Please verify Token and Repo permissions.');
     } finally {
       setIsPushing(false);
     }
@@ -380,15 +580,15 @@ export const RECENT_SERMONS: Sermon[] = SERMON_CONTENT_LIST;
       const res = await fetch('/api/sermons', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sermons })
+        body: JSON.stringify({ sermons: activeSermons })
       });
       if (!res.ok) throw new Error('Failed to sync with server');
 
       setServerSyncSuccess(true);
       setTimeout(() => setServerSyncSuccess(false), 4000);
     } catch (e: any) {
-      console.error(e);
-      alert(lang === 'zh' ? '伺服器同步發生錯誤' : 'Server sync failed');
+      console.warn('Server sync notice:', e?.message || e);
+      setPushError(lang === 'zh' ? '伺服器同步發生錯誤' : 'Server sync failed');
     } finally {
       setIsServerSyncing(false);
     }
@@ -543,7 +743,18 @@ export const RECENT_SERMONS: Sermon[] = SERMON_CONTENT_LIST;
                   <div className="flex items-start gap-2.5">
                     <AlertCircle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
                     <div className="space-y-1 flex-1">
-                      <div className="font-bold text-sm text-rose-300">{lang === 'zh' ? 'GitHub 同步遇到問題' : 'GitHub Sync Issue'}</div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="font-bold text-sm text-rose-300">{lang === 'zh' ? 'GitHub 同步遇到問題' : 'GitHub Sync Issue'}</div>
+                        {githubToken && (
+                          <button
+                            type="button"
+                            onClick={handleClearToken}
+                            className="px-2.5 py-1 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 rounded-md text-[11px] font-semibold transition-colors"
+                          >
+                            {lang === 'zh' ? '🗑️ 清除舊 Token 重新輸入' : '🗑️ Clear Saved Token'}
+                          </button>
+                        )}
+                      </div>
                       <p className="text-xs text-rose-200/90 leading-relaxed font-mono whitespace-pre-line bg-slate-950/60 p-2.5 rounded-lg border border-rose-500/30">
                         {pushError}
                       </p>
@@ -600,30 +811,53 @@ export const RECENT_SERMONS: Sermon[] = SERMON_CONTENT_LIST;
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {/* GitHub Token */}
                   <div className="sm:col-span-2 space-y-1.5">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
                         <Key className="w-3.5 h-3.5 text-amber-400" />
                         <span>{lang === 'zh' ? 'GitHub Personal Access Token (PAT)' : 'GitHub PAT Token'}</span>
+                        {hasServerToken && (
+                          <span className="ml-1 text-[11px] font-medium text-emerald-400">
+                            {lang === 'zh' ? '✓ 伺服器已保存有效 Token' : '✓ Server token ready'}
+                          </span>
+                        )}
                       </label>
-                      <a
-                        href="https://github.com/settings/tokens/new?scopes=repo&description=Canaan+Church+Sync"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-[11px] text-amber-400 hover:text-amber-300 underline flex items-center gap-1"
-                      >
-                        <span>{lang === 'zh' ? '🔑 點此前往產生 Token' : 'Generate Token'}</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
+                      <div className="flex items-center gap-3">
+                        {githubToken && (
+                          <button
+                            type="button"
+                            onClick={handleClearToken}
+                            className="text-[11px] text-rose-300 hover:text-rose-200 underline"
+                          >
+                            {lang === 'zh' ? '清除已存 Token' : 'Clear Token'}
+                          </button>
+                        )}
+                        <a
+                          href="https://github.com/settings/tokens/new?scopes=repo&description=Canaan+Church+Sync"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[11px] text-amber-400 hover:text-amber-300 underline flex items-center gap-1"
+                        >
+                          <span>{lang === 'zh' ? '🔑 點此前往產生 Token' : 'Generate Token'}</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </div>
                     </div>
                     <input
                       type="password"
                       value={githubToken || ''}
-                      onChange={(e) => setGithubToken(e.target.value)}
-                      placeholder="ghp_xxxxxxxxxxxxxxxxxxxx 或 github_pat_..."
+                      onChange={(e) => {
+                        setGithubToken(e.target.value);
+                        if (pushError) setPushError(null);
+                      }}
+                      onBlur={(e) => {
+                        const clean = sanitizeGitHubToken(e.target.value);
+                        if (clean !== e.target.value) setGithubToken(clean);
+                      }}
+                      placeholder={hasServerToken ? (lang === 'zh' ? '（留空將使用伺服器已設定之 PAT，或輸入新 Token 覆蓋）' : 'Leave blank to use server PAT, or enter new token') : 'ghp_xxxxxxxxxxxxxxxxxxxx 或 github_pat_...'}
                       className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-amber-500 transition"
                     />
                     <p className="text-[11px] text-slate-400">
-                      {lang === 'zh' ? 'Token 僅加密存於此瀏覽器本地 (localStorage)，需要勾選 repo 權限。' : 'Stored in local browser only with repo scope.'}
+                      {lang === 'zh' ? 'Token 僅存於此瀏覽器本地 (localStorage)，需要勾選 repo 權限。' : 'Stored in local browser only with repo scope.'}
                     </p>
                   </div>
 

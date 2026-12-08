@@ -271,7 +271,7 @@ const DEFAULT_SERMONS = [
 export async function onRequestGet(context) {
   try {
     const url = new URL(context.request.url);
-    const assetUrl = new URL('/canaan_master_data.json', url);
+    const assetUrl = new URL("/canaan_master_data.json", url);
     const masterRes = context.env && context.env.ASSETS
       ? await context.env.ASSETS.fetch(assetUrl)
       : await fetch(assetUrl);
@@ -283,7 +283,7 @@ export async function onRequestGet(context) {
             success: true,
             sermons: masterData.data.sermons,
             count: masterData.data.sermons.length,
-            source: 'canaan_master_data.json'
+            source: "canaan_master_data.json"
           }),
           {
             status: 200,
@@ -305,7 +305,7 @@ export async function onRequestGet(context) {
       success: true,
       sermons: DEFAULT_SERMONS,
       count: DEFAULT_SERMONS.length,
-      source: 'edge_function_fallback'
+      source: "edge_function_fallback"
     }),
     {
       status: 200,

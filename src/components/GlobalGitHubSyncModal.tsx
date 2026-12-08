@@ -24,11 +24,38 @@ import {
 } from 'lucide-react';
 import { Language, Sermon, GalleryPhoto, GalleryCategory, GoogleAlbum, PrayerRequest, ChurchEvent } from '../types';
 import { SERMON_CONTENT_LIST } from '../data/sermonsData';
+import { loadAndSyncSermons, sanitizeAndLimitSermons } from '../utils/sermonStorage';
 import { INITIAL_DEFAULT_EVENTS } from '../data/eventsData';
 import { INITIAL_GALLERY_PHOTOS, GALLERY_CATEGORIES, INITIAL_GOOGLE_ALBUMS } from '../data/galleryData';
 import { INITIAL_BULLETIN_DATA, BulletinData } from '../data/bulletinData';
 import { INITIAL_PRAYERS } from '../data/prayersData';
 import { deduplicatePrayers } from '../utils/prayerHelper';
+
+const sanitizeGitHubToken = (raw: string): string => {
+  if (!raw) return '';
+  return raw
+    .trim()
+    .replace(/^["']|["']$/g, '')
+    .replace(/^(?:Bearer|token)\s+/i, '')
+    .replace(/[\s\u200B-\u200D\uFEFF]/g, '');
+};
+
+const fetchGitHubWithFallback = async (
+  url: string,
+  token: string,
+  init: RequestInit = {}
+): Promise<Response> => {
+  const headers = new Headers(init.headers || {});
+  headers.set('Accept', 'application/vnd.github+json');
+  headers.set('X-GitHub-Api-Version', '2022-11-28');
+  headers.set('Authorization', `Bearer ${token}`);
+  let res = await fetch(url, { ...init, headers });
+  if (res.status === 401) {
+    headers.set('Authorization', `token ${token}`);
+    res = await fetch(url, { ...init, headers });
+  }
+  return res;
+};
 
 interface GlobalGitHubSyncModalProps {
   lang: Language;
@@ -45,21 +72,25 @@ export const GlobalGitHubSyncModal: React.FC<GlobalGitHubSyncModalProps> = ({
 }) => {
   // State for GitHub Configuration
   const [githubToken, setGithubToken] = useState<string>(() => {
-    return localStorage.getItem('canaan_github_pat') || 
-           localStorage.getItem('canaan_github_sermons_pat') || '';
+    const raw =
+      localStorage.getItem('canaan_github_pat') ||
+      localStorage.getItem('canaan_github_sermons_pat') ||
+      '';
+    return sanitizeGitHubToken(raw);
   });
   const [repoOwner, setRepoOwner] = useState<string>(() => {
     return localStorage.getItem('canaan_github_owner') || 
-           localStorage.getItem('canaan_github_sermons_owner') || 'canaannewlife';
+           localStorage.getItem('canaan_github_sermons_owner') || 'web310';
   });
   const [repoName, setRepoName] = useState<string>(() => {
     return localStorage.getItem('canaan_github_repo') || 
-           localStorage.getItem('canaan_github_sermons_repo') || 'canaan-shin-sheng-church';
+           localStorage.getItem('canaan_github_sermons_repo') || 'canaan20260817002';
   });
   const [branchName, setBranchName] = useState<string>(() => {
     return localStorage.getItem('canaan_github_branch') || 
            localStorage.getItem('canaan_github_sermons_branch') || 'main';
   });
+  const [hasServerToken, setHasServerToken] = useState<boolean>(false);
 
   // UI state
   const [activeTab, setActiveTab] = useState<'sync' | 'download' | 'backup' | 'guide'>('sync');
@@ -68,6 +99,7 @@ export const GlobalGitHubSyncModal: React.FC<GlobalGitHubSyncModalProps> = ({
     commitSha: string;
     commitUrl: string;
     filesUpdated: string[];
+    workflowWarning?: string | null;
     syncedAt: string;
   } | null>(null);
   const [pushError, setPushError] = useState<string | null>(null);
@@ -96,14 +128,8 @@ export const GlobalGitHubSyncModal: React.FC<GlobalGitHubSyncModalProps> = ({
 
   const loadSermonsFromStorage = () => {
     try {
-      const saved = localStorage.getItem('canaan_sermons_data');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setAllSermons(parsed);
-          return;
-        }
-      }
+      setAllSermons(loadAndSyncSermons());
+      return;
     } catch {}
     setAllSermons(SERMON_CONTENT_LIST || []);
   };
@@ -145,14 +171,15 @@ export const GlobalGitHubSyncModal: React.FC<GlobalGitHubSyncModalProps> = ({
   // Load fresh data whenever modal opens
   useEffect(() => {
     if (isOpen) {
-      // 1. Sermons - fetch authoritative sermons from server API or localStorage
+      // 1. Sermons - merge server API sermons with locally persisted/recovered sermons
+      const localSermons = loadAndSyncSermons();
       fetch('/api/sermons')
         .then(res => res.json())
         .then(data => {
           if (data.success && Array.isArray(data.sermons) && data.sermons.length > 0) {
-            setAllSermons(data.sermons);
+            setAllSermons(sanitizeAndLimitSermons([...localSermons, ...data.sermons]));
           } else {
-            loadSermonsFromStorage();
+            setAllSermons(localSermons);
           }
         })
         .catch(() => {
@@ -258,19 +285,53 @@ export const GlobalGitHubSyncModal: React.FC<GlobalGitHubSyncModalProps> = ({
       // Reset feedback
       setPushSuccessResult(null);
       setPushError(null);
+
+      // Check server-side GitHub PAT & repo config
+      fetch('/api/github/config')
+        .then(r => (r.ok ? r.json() : null))
+        .then(cfg => {
+          if (!cfg) return;
+          setHasServerToken(Boolean(cfg.hasServerToken));
+          const savedOwner = localStorage.getItem('canaan_github_owner');
+          const savedRepo = localStorage.getItem('canaan_github_repo');
+          if (cfg.owner && (!savedOwner || savedOwner === 'canaannewlife')) {
+            setRepoOwner(cfg.owner);
+            localStorage.setItem('canaan_github_owner', cfg.owner);
+          }
+          if (cfg.repo && (!savedRepo || savedRepo === 'canaan-shin-sheng-church')) {
+            setRepoName(cfg.repo);
+            localStorage.setItem('canaan_github_repo', cfg.repo);
+          }
+        })
+        .catch(() => {});
     }
   }, [isOpen]);
 
   // Persist Token and Repo configuration
-  const handleSaveConfig = () => {
-    localStorage.setItem('canaan_github_pat', githubToken.trim());
+  const handleSaveConfig = (overrideToken?: string) => {
+    const cleanToken = sanitizeGitHubToken(overrideToken !== undefined ? overrideToken : githubToken);
+    if (cleanToken) {
+      localStorage.setItem('canaan_github_pat', cleanToken);
+    }
     localStorage.setItem('canaan_github_owner', repoOwner.trim());
     localStorage.setItem('canaan_github_repo', repoName.trim());
     localStorage.setItem('canaan_github_branch', branchName.trim());
   };
 
+  const handleClearToken = () => {
+    setGithubToken('');
+    setTestResult(null);
+    setPushError(null);
+    try {
+      localStorage.removeItem('canaan_github_pat');
+      localStorage.removeItem('canaan_github_sermons_pat');
+      localStorage.removeItem('canaan_github_prayers_pat');
+    } catch {}
+  };
+
   // Helper generators for files
   const generateSermonsTs = (): string => {
+    const limitedSermons = sanitizeAndLimitSermons(allSermons);
     const versionStr = `version-${new Date().toISOString().slice(0, 10)}-${Date.now().toString(36)}`;
     return `import { Sermon } from '../types';
 
@@ -278,13 +339,13 @@ export const GlobalGitHubSyncModal: React.FC<GlobalGitHubSyncModalProps> = ({
 // CANAAN SHIN SHENG CHRISTIAN CHURCH - SUNDAY SERMONS MASTER DATA
 // Auto-generated & Synced for GitHub Repository & Cloudflare Pages Deployment
 // Updated at: ${new Date().toISOString()}
-// Authoritative Constant: SERMON_CONTENT_LIST (Retaining latest Sunday sermons)
-// Total Sermons: ${allSermons.length}
+// Authoritative Constant: SERMON_CONTENT_LIST (Retaining latest 9 Sunday sermons)
+// Total Sermons: ${limitedSermons.length}
 // ============================================================================
 
 export const SERMONS_DATA_VERSION = "${versionStr}";
 
-export const SERMON_CONTENT_LIST: Sermon[] = ${JSON.stringify(allSermons, null, 2)};
+export const SERMON_CONTENT_LIST: Sermon[] = ${JSON.stringify(limitedSermons, null, 2)};
 
 // Backwards compatibility aliases
 export const INITIAL_SERMONS: Sermon[] = SERMON_CONTENT_LIST;
@@ -292,9 +353,113 @@ export const RECENT_SERMONS: Sermon[] = SERMON_CONTENT_LIST;
 `;
   };
 
+  const generateCloudflareSermonsJs = (): string => {
+    const limitedSermons = sanitizeAndLimitSermons(allSermons);
+    return `// Cloudflare Pages Function: /api/sermons
+const DEFAULT_SERMONS = ${JSON.stringify(limitedSermons, null, 2)};
+
+export async function onRequestGet(context) {
+  try {
+    const url = new URL(context.request.url);
+    const assetUrl = new URL('/canaan_master_data.json', url);
+    const masterRes = context.env && context.env.ASSETS
+      ? await context.env.ASSETS.fetch(assetUrl)
+      : await fetch(assetUrl);
+    if (masterRes && masterRes.ok) {
+      const masterData = await masterRes.json();
+      if (masterData && Array.isArray(masterData.data?.sermons) && masterData.data.sermons.length > 0) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            sermons: masterData.data.sermons,
+            count: masterData.data.sermons.length,
+            source: 'canaan_master_data.json'
+          }),
+          {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json; charset=utf-8",
+              "Access-Control-Allow-Origin": "*",
+              "Cache-Control": "no-cache, no-store, must-revalidate"
+            }
+          }
+        );
+      }
+    }
+  } catch (err) {
+    console.warn("Could not read canaan_master_data.json:", err);
+  }
+
+  return new Response(
+    JSON.stringify({
+      success: true,
+      sermons: DEFAULT_SERMONS,
+      count: DEFAULT_SERMONS.length,
+      source: 'default_sermons'
+    }),
+    {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Access-Control-Allow-Origin": "*",
+        "Cache-Control": "no-cache, no-store, must-revalidate"
+      }
+    }
+  );
+}
+
+export async function onRequestPost(context) {
+  try {
+    const { sermons } = await context.request.json();
+    if (Array.isArray(sermons)) {
+      return new Response(
+        JSON.stringify({ success: true, count: sermons.length }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json; charset=utf-8" }
+        }
+      );
+    }
+    return new Response(
+      JSON.stringify({ error: "Sermons array required" }),
+      {
+        status: 400,
+        headers: { "Content-Type": "application/json; charset=utf-8" }
+      }
+    );
+  } catch (err) {
+    return new Response(
+      JSON.stringify({ error: err.message || "Failed to process sermons" }),
+      {
+        status: 500,
+        headers: { "Content-Type": "application/json; charset=utf-8" }
+      }
+    );
+  }
+}
+
+export async function onRequestOptions() {
+  return new Response(null, {
+    status: 204,
+    headers: {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type"
+    }
+  });
+}
+`;
+  };
+
   const generateSermonStorageTs = (): string => {
     return `import { Sermon } from '../types';
 import * as SermonsData from '../data/sermonsData';
+
+/**
+ * Strict Church Policy:
+ * 主日講道永遠保留最後時間（最新日期由新至舊排序）的 9 個，嚴格排重（同一主日僅一筆，依最新日期保留）。
+ */
+export const MAX_SERMONS = 9;
 
 export const INITIAL_SERMONS: Sermon[] = 
   (SermonsData as any).SERMON_CONTENT_LIST || 
@@ -307,6 +472,26 @@ export const SERMON_CONTENT_LIST: Sermon[] = INITIAL_SERMONS;
 export const SERMONS_DATA_VERSION: string = 
   (SermonsData as any).SERMONS_DATA_VERSION || 
   \`v-\${INITIAL_SERMONS.length}-\${INITIAL_SERMONS[0]?.date || 'master'}\`;
+
+export function sanitizeAndLimitSermons(sermons: Sermon[]): Sermon[] {
+  if (!Array.isArray(sermons)) return [];
+  const valid = sermons.filter(s => s && typeof s === 'object');
+  const sorted = [...valid].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const seenDates = new Set<string>();
+  const seenIds = new Set<string>();
+  const deduped: Sermon[] = [];
+  for (const s of sorted) {
+    const dateKey = s.date?.trim();
+    const idKey = s.id?.trim();
+    if (dateKey && seenDates.has(dateKey)) continue;
+    if (idKey && seenIds.has(idKey)) continue;
+    if (dateKey) seenDates.add(dateKey);
+    if (idKey) seenIds.add(idKey);
+    deduped.push(s);
+    if (deduped.length >= MAX_SERMONS) break;
+  }
+  return deduped;
+}
 
 export function getMasterDataFingerprint(): string {
   try {
@@ -326,7 +511,7 @@ export function loadAndSyncSermons(): Sermon[] {
     const saved = localStorage.getItem('canaan_sermons_data');
 
     if (!saved || cachedFingerprint !== currentFingerprint || cachedVersion !== SERMONS_DATA_VERSION) {
-      const list = [...INITIAL_SERMONS].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+      const list = sanitizeAndLimitSermons(INITIAL_SERMONS);
       try {
         localStorage.setItem('canaan_sermons_data', JSON.stringify(list));
         localStorage.setItem('canaan_sermons_master_fingerprint', currentFingerprint);
@@ -348,16 +533,16 @@ export function loadAndSyncSermons(): Sermon[] {
         }
         return s;
       });
-      return reconciled;
+      return sanitizeAndLimitSermons(reconciled);
     }
   } catch (e) {
     // ignore
   }
-  return [...INITIAL_SERMONS].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  return sanitizeAndLimitSermons(INITIAL_SERMONS);
 }
 
 export function resetSermonsToDeployedMaster(): Sermon[] {
-  const list = [...INITIAL_SERMONS].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const list = sanitizeAndLimitSermons(INITIAL_SERMONS);
   try {
     localStorage.setItem('canaan_sermons_data', JSON.stringify(list));
     localStorage.setItem('canaan_sermons_master_fingerprint', getMasterDataFingerprint());
@@ -564,12 +749,13 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(allPrayers, nul
   };
 
   const generateMasterBackupJson = (): string => {
+    const limitedSermons = sanitizeAndLimitSermons(allSermons);
     const payload = {
       app: "Canaan Shin Sheng Christian Church",
       exportedAt: new Date().toISOString(),
       version: "2.0",
       stats: {
-        totalSermons: allSermons.length,
+        totalSermons: limitedSermons.length,
         totalEvents: allEvents.length,
         totalPhotos: allPhotos.length,
         totalCategories: allCategories.length,
@@ -577,7 +763,7 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(allPrayers, nul
         totalPrayers: allPrayers.length,
       },
       data: {
-        sermons: allSermons,
+        sermons: limitedSermons,
         events: allEvents,
         photos: allPhotos,
         categories: allCategories,
@@ -589,24 +775,54 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(allPrayers, nul
     return JSON.stringify(payload, null, 2);
   };
 
+  // Format user-facing HTTP auth/repo error without triggering console.error
+  const formatGitHubHttpError = (status: number, errMsg: string, owner: string, repo: string): string => {
+    if (status === 401 || errMsg.includes('Bad credentials') || errMsg.includes('401')) {
+      return lang === 'zh'
+        ? 'GitHub 身份驗證失敗 (401 Bad credentials)。請點擊下方「清除舊 Token」並貼上新的有效 Personal Access Token (PAT)。\n💡 常見原因：舊 Token 已過期、已被撤銷，或複製時多貼了引號/空白。'
+        : 'GitHub Authentication failed (401 Bad credentials). Please clear the saved token and enter a valid Personal Access Token.';
+    }
+    if (status === 403 || errMsg.includes('Resource not accessible')) {
+      return lang === 'zh'
+        ? `GitHub 權限不足 (403)。\n💡 請確認您的 GitHub Token 對倉庫「${owner}/${repo}」具備寫入權限：\n1. Classic Token (ghp_...)：需勾選「repo」完整權限。\n2. Fine-grained Token (github_pat_...)：Repository Access 選取此倉庫，且 Permissions -> Contents 設為「Read and write」。`
+        : `GitHub permission denied (403). Ensure your PAT has write access to ${owner}/${repo}.`;
+    }
+    if (status === 404) {
+      return lang === 'zh'
+        ? `找不到 GitHub 倉庫「${owner}/${repo}」(404 Not Found)，或此 Token 無權讀取該私有倉庫。請檢查 Owner/Repository 名稱或 Token 權限。`
+        : `Repository ${owner}/${repo} not found (404) or inaccessible with this token.`;
+    }
+    return errMsg;
+  };
+
   // Execute Direct GitHub Multi-File Push
   const handleDirectGitHubPushAll = async () => {
-    if (!githubToken.trim()) {
+    const cleanToken = sanitizeGitHubToken(githubToken);
+    if (cleanToken !== githubToken) {
+      setGithubToken(cleanToken);
+    }
+    const owner = repoOwner.trim();
+    const repo = repoName.trim();
+    const branch = branchName.trim() || 'main';
+
+    if (!cleanToken && !hasServerToken) {
       setPushError(lang === 'zh' ? '請輸入 GitHub Personal Access Token (PAT)' : 'Please enter your GitHub Token');
       return;
     }
-    if (!repoOwner.trim() || !repoName.trim()) {
+    if (!owner || !repo) {
       setPushError(lang === 'zh' ? '請填寫 GitHub 帳號 (Owner) 與專案名稱 (Repository)' : 'Please enter Repo Owner and Name');
       return;
     }
 
-    handleSaveConfig();
+    handleSaveConfig(cleanToken);
     setIsPushing(true);
     setPushError(null);
     setPushSuccessResult(null);
 
+    const limitedSermons = sanitizeAndLimitSermons(allSermons);
     const filesToSync = [
       { path: 'src/data/sermonsData.ts', content: generateSermonsTs(), nameZh: '主日講道資料庫' },
+      { path: 'functions/api/sermons.js', content: generateCloudflareSermonsJs(), nameZh: 'Cloudflare Pages 講道 API 邊緣函數' },
       { path: 'src/utils/sermonStorage.ts', content: generateSermonStorageTs(), nameZh: '講道資料存儲與同步器' },
       { path: 'src/data/eventsData.ts', content: generateEventsTs(), nameZh: '聚會日程與最新活動' },
       { path: 'src/data/galleryData.ts', content: generateGalleryTs(), nameZh: '照片走廊與相簿' },
@@ -619,52 +835,81 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(allPrayers, nul
       setPushStep(lang === 'zh' ? '正在呼叫同步 API 並打包全站資料...' : 'Packaging all church datasets...');
 
       // First try backend proxy /api/github/sync-all for highest reliability
-      const backendRes = await fetch('/api/github/sync-all', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          token: githubToken.trim(),
-          owner: repoOwner.trim(),
-          repo: repoName.trim(),
-          branch: branchName.trim() || 'main',
-          data: {
-            sermons: allSermons,
-            events: allEvents,
-            photos: allPhotos,
-            categories: allCategories,
-            albums: allAlbums,
-            bulletin: allBulletin,
-            prayers: allPrayers
-          }
-        })
-      });
-
-      if (backendRes.ok) {
-        const result = await backendRes.json();
-        setPushSuccessResult({
-          commitSha: result.commitSha || 'latest',
-          commitUrl: result.commitUrl || `https://github.com/${repoOwner.trim()}/${repoName.trim()}`,
-          filesUpdated: filesToSync.map(f => f.path),
-          syncedAt: new Date().toLocaleTimeString()
+      let shouldFallbackToClient = false;
+      try {
+        const backendRes = await fetch('/api/github/sync-all', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            token: cleanToken,
+            owner,
+            repo,
+            branch,
+            data: {
+              sermons: limitedSermons,
+              events: allEvents,
+              photos: allPhotos,
+              categories: allCategories,
+              albums: allAlbums,
+              bulletin: allBulletin,
+              prayers: allPrayers
+            }
+          })
         });
-        setIsPushing(false);
-        return;
-      } else {
-        const backendErr = await backendRes.json().catch(() => ({}));
-        if (backendErr && backendErr.error) {
-          throw new Error(backendErr.error);
+
+        const contentType = backendRes.headers.get('content-type') || '';
+        if (backendRes.ok) {
+          const result = await backendRes.json();
+          if (cleanToken) {
+            fetch('/api/github/config', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ token: cleanToken, owner, repo, branch })
+            }).then(() => setHasServerToken(true)).catch(() => {});
+          }
+          setPushSuccessResult({
+            commitSha: result.commitSha || 'latest',
+            commitUrl: result.commitUrl || `https://github.com/${owner}/${repo}`,
+            filesUpdated: result.syncedFiles || result.filesUpdated || filesToSync.map(f => f.path),
+            workflowWarning: result.workflowWarning || null,
+            syncedAt: new Date().toLocaleTimeString()
+          });
+          return;
+        } else if (contentType.includes('application/json')) {
+          const backendErr = await backendRes.json().catch(() => ({}));
+          if (backendErr && backendErr.error) {
+            setPushError(backendErr.error);
+            return;
+          }
+          if (backendRes.status === 401 || backendRes.status === 403 || backendRes.status === 404) {
+            setPushError(formatGitHubHttpError(backendRes.status, `HTTP ${backendRes.status}`, owner, repo));
+            return;
+          }
+          shouldFallbackToClient = true;
+        } else {
+          // Static hosting where /api/github/sync-all isn't present
+          shouldFallbackToClient = true;
         }
+      } catch {
+        shouldFallbackToClient = true;
       }
 
-      // If backend was not reached or returned an error, fallback to direct GitHub REST API
-      setPushStep(lang === 'zh' ? '正在直接提交至 GitHub 倉庫 (Git REST API)...' : 'Committing directly to GitHub API...');
+      if (!shouldFallbackToClient) return;
 
-      const token = githubToken.trim();
-      const owner = repoOwner.trim();
-      const repo = repoName.trim();
-      const branch = branchName.trim() || 'main';
+      // Fallback to direct GitHub REST API (e.g., when hosted purely as static assets)
+      setPushStep(lang === 'zh' ? '正在驗證倉庫權限並直接提交至 GitHub...' : 'Validating and committing directly to GitHub API...');
 
-      // Push files sequentially to GitHub
+      // Pre-validate token & repo before looping over files
+      const preCheckRes = await fetchGitHubWithFallback(
+        `https://api.github.com/repos/${owner}/${repo}`,
+        cleanToken
+      );
+      if (!preCheckRes.ok) {
+        const errData = await preCheckRes.json().catch(() => ({}));
+        setPushError(formatGitHubHttpError(preCheckRes.status, errData.message || `HTTP ${preCheckRes.status}`, owner, repo));
+        return;
+      }
+
       const updatedPaths: string[] = [];
       let lastCommitUrl = `https://github.com/${owner}/${repo}`;
       let lastCommitSha = 'main';
@@ -673,17 +918,10 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(allPrayers, nul
         const file = filesToSync[i];
         setPushStep(lang === 'zh' ? `正在同步 [${i + 1}/${filesToSync.length}] ${file.nameZh}...` : `Syncing ${file.path}...`);
 
-        // 1. Get current sha if exists
         let currentSha: string | undefined = undefined;
         try {
           const getUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${file.path}?ref=${branch}`;
-          const getRes = await fetch(getUrl, {
-            headers: {
-              Authorization: `Bearer ${token}`,
-              Accept: 'application/vnd.github+json',
-              'X-GitHub-Api-Version': '2022-11-28'
-            }
-          });
+          const getRes = await fetchGitHubWithFallback(getUrl, cleanToken);
           if (getRes.ok) {
             const fileInfo = await getRes.json();
             currentSha = fileInfo.sha;
@@ -692,34 +930,25 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(allPrayers, nul
           // ignore if new file
         }
 
-        // 2. Put file contents
         const putUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${file.path}`;
         const base64Content = btoa(unescape(encodeURIComponent(file.content)));
         const msg = `feat(data): sync all church data (${file.path}) - ${new Date().toISOString().slice(0, 10)}`;
 
-        const putRes = await fetch(putUrl, {
+        const putRes = await fetchGitHubWithFallback(putUrl, cleanToken, {
           method: 'PUT',
-          headers: {
-            Authorization: `Bearer ${token}`,
-            Accept: 'application/vnd.github+json',
-            'Content-Type': 'application/json',
-            'X-GitHub-Api-Version': '2022-11-28'
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             message: msg,
             content: base64Content,
-            branch: branch,
+            branch,
             sha: currentSha
           })
         });
 
         if (!putRes.ok) {
           const errData = await putRes.json().catch(() => ({}));
-          const errMsg = errData.message || `GitHub error updating ${file.path} (${putRes.status})`;
-          if (errMsg.includes("Resource not accessible") || putRes.status === 403) {
-            throw new Error(`GitHub 權限不足 (Resource not accessible by personal access token)。\n💡 請確認您的 GitHub Personal Access Token (PAT) 是否具有對倉庫「${owner}/${repo}」的寫入權限：\n1. 若為 Classic Token (ghp_...)：需勾選「repo」完整權限。\n2. 若為 Fine-grained Token (github_pat_...)：需在 Repository Access 選取此倉庫，並在 Permissions -> Contents 設定為「Read and write」。`);
-          }
-          throw new Error(errMsg);
+          setPushError(formatGitHubHttpError(putRes.status, errData.message || `GitHub error updating ${file.path} (${putRes.status})`, owner, repo));
+          return;
         }
 
         const putData = await putRes.json();
@@ -737,8 +966,8 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(allPrayers, nul
         syncedAt: new Date().toLocaleTimeString()
       });
     } catch (err: any) {
-      console.error("Global GitHub Sync error:", err);
-      setPushError(err.message || 'GitHub Sync failed. Please check token permissions (repo scope).');
+      console.warn("Global GitHub Sync notice:", err?.message || err);
+      setPushError(err?.message || 'GitHub Sync failed. Please check token permissions and network connectivity.');
     } finally {
       setIsPushing(false);
       setPushStep('');
@@ -747,7 +976,15 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(allPrayers, nul
 
   // Test GitHub Connection & Token Permissions
   const handleTestConnection = async () => {
-    if (!githubToken.trim()) {
+    const cleanToken = sanitizeGitHubToken(githubToken);
+    if (cleanToken !== githubToken) {
+      setGithubToken(cleanToken);
+    }
+    const owner = repoOwner.trim();
+    const repo = repoName.trim();
+    const branch = branchName.trim() || 'main';
+
+    if (!cleanToken && !hasServerToken) {
       setTestResult({
         valid: false,
         message: lang === 'zh' ? '請先填入 GitHub Personal Access Token (PAT)' : 'Please enter your Token first'
@@ -763,16 +1000,24 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(allPrayers, nul
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          token: githubToken.trim(),
-          owner: repoOwner.trim(),
-          repo: repoName.trim(),
-          branch: branchName.trim() || 'main'
+          token: cleanToken,
+          owner,
+          repo,
+          branch
         })
       });
 
-      if (res.ok) {
+      const contentType = res.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
         const data = await res.json();
-        if (data.valid) {
+        if (res.ok && data.valid) {
+          if (cleanToken) {
+            fetch('/api/github/config', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ token: cleanToken, owner, repo, branch })
+            }).then(() => setHasServerToken(true)).catch(() => {});
+          }
           setTestResult({
             valid: true,
             canPush: data.canPush,
@@ -782,16 +1027,19 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(allPrayers, nul
           });
           return;
         }
+        // Backend returned structured auth/repo error - show it cleanly without double-querying
+        setTestResult({
+          valid: false,
+          message: data.message || data.error || formatGitHubHttpError(res.status, `HTTP ${res.status}`, owner, repo)
+        });
+        return;
       }
 
-      // 2. Fallback to direct client GitHub API check
-      const directRes = await fetch(`https://api.github.com/repos/${repoOwner.trim()}/${repoName.trim()}`, {
-        headers: {
-          Authorization: `Bearer ${githubToken.trim()}`,
-          Accept: 'application/vnd.github+json',
-          'X-GitHub-Api-Version': '2022-11-28'
-        }
-      });
+      // 2. Fallback to direct client GitHub API check (when running as static site)
+      const directRes = await fetchGitHubWithFallback(
+        `https://api.github.com/repos/${owner}/${repo}`,
+        cleanToken
+      );
 
       if (directRes.ok) {
         const repoData = await directRes.json();
@@ -805,23 +1053,15 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(allPrayers, nul
         });
       } else {
         const errData = await directRes.json().catch(() => ({}));
-        let errMsg = errData.message || `HTTP ${directRes.status}`;
-        if (directRes.status === 401) {
-          errMsg = lang === 'zh' ? 'Token 無效或過期 (401 Bad credentials)' : 'Token invalid or expired (401)';
-        } else if (directRes.status === 403) {
-          errMsg = lang === 'zh' ? '403 權限不足：若屬於 Organization，請確認是否獲 Organization 授權或啟用 repo 寫入' : '403 Forbidden: Insufficient permissions';
-        } else if (directRes.status === 404) {
-          errMsg = lang === 'zh' ? `404 找不到倉庫「${repoOwner}/${repoName}」，請檢查名稱拼寫` : '404 Repo not found';
-        }
         setTestResult({
           valid: false,
-          message: errMsg
+          message: formatGitHubHttpError(directRes.status, errData.message || `HTTP ${directRes.status}`, owner, repo)
         });
       }
     } catch (err: any) {
       setTestResult({
         valid: false,
-        message: err.message || (lang === 'zh' ? '連線檢查失敗，請檢查網路' : 'Test connection failed')
+        message: err?.message || (lang === 'zh' ? '連線檢查失敗，請檢查網路' : 'Test connection failed')
       });
     } finally {
       setIsTestingToken(false);
@@ -1104,9 +1344,14 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(allPrayers, nul
                   </div>
                   <p className="text-xs sm:text-sm text-emerald-200/90 leading-relaxed">
                     {lang === 'zh'
-                      ? `已更新：${pushSuccessResult.filesUpdated.join(', ')}。Cloudflare Pages 已收到 GitHub 推送事件，正在進行背景編譯建置，約 1~2 分鐘後全球所有人即可看見最新講道、相簿與週報！`
+                      ? `已更新：${pushSuccessResult.filesUpdated.join(', ')}。Cloudflare Pages 已收到 GitHub 推送事件，正在進行背景編譯建置，約 1~2 分鐘後全球所有人即可看見最新講道、每日靈修、相簿與週報！`
                       : `Updated files: ${pushSuccessResult.filesUpdated.join(', ')}. Cloudflare Pages is auto-deploying in ~1 minute.`}
                   </p>
+                  {pushSuccessResult.workflowWarning && (
+                    <div className="p-2.5 rounded-lg bg-amber-950/60 border border-amber-500/40 text-amber-200 text-xs leading-relaxed">
+                      {pushSuccessResult.workflowWarning}
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center gap-3 pt-2">
                     <a
                       href={pushSuccessResult.commitUrl}
@@ -1131,7 +1376,18 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(allPrayers, nul
                   <div className="flex items-start space-x-3">
                     <AlertCircle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
                     <div className="space-y-1.5 flex-1">
-                      <div className="font-bold text-rose-300 text-sm">{lang === 'zh' ? 'GitHub 同步遇到問題' : 'GitHub Sync Issue'}</div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="font-bold text-rose-300 text-sm">{lang === 'zh' ? 'GitHub 同步遇到問題' : 'GitHub Sync Issue'}</div>
+                        {githubToken && (
+                          <button
+                            type="button"
+                            onClick={handleClearToken}
+                            className="px-2.5 py-1 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 rounded-md text-[11px] font-semibold transition-colors"
+                          >
+                            {lang === 'zh' ? '🗑️ 清除舊 Token 重新輸入' : '🗑️ Clear Saved Token'}
+                          </button>
+                        )}
+                      </div>
                       <div className="font-mono text-xs text-rose-200 whitespace-pre-line bg-slate-950/60 p-2.5 rounded-lg border border-rose-500/30">{pushError}</div>
                     </div>
                   </div>
@@ -1152,7 +1408,7 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(allPrayers, nul
                           {lang === 'zh' ? '點擊下方連結建立 Classic Token，已為您自動預選 repo 完整寫入權限：' : 'Generate a Classic PAT with repo scope pre-selected:'}
                         </p>
                         <a
-                          href="https://github.com/settings/tokens/new?scopes=repo&description=Canaan+Church+Sync"
+                          href="https://github.com/settings/tokens/new?scopes=repo,workflow&description=Canaan+Church+Sync"
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold rounded-md text-xs transition"
@@ -1191,7 +1447,7 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(allPrayers, nul
                     <span>{lang === 'zh' ? 'GitHub 倉庫連接設定 (瀏覽器自動記住)' : 'GitHub Repository Settings'}</span>
                   </div>
                   <a
-                    href="https://github.com/settings/tokens/new?scopes=repo&description=Canaan+Church+Sync"
+                    href="https://github.com/settings/tokens/new?scopes=repo,workflow&description=Canaan+Church+Sync"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="text-[11px] text-amber-400 hover:text-amber-300 underline flex items-center"
@@ -1203,14 +1459,37 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(allPrayers, nul
 
                 <div className="space-y-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      GitHub Personal Access Token (PAT) <span className="text-rose-400">*</span>
-                    </label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs font-semibold text-slate-300">
+                        GitHub Personal Access Token (PAT) {!hasServerToken && <span className="text-rose-400">*</span>}
+                        {hasServerToken && (
+                          <span className="ml-2 text-[11px] font-medium text-emerald-400">
+                            {lang === 'zh' ? '✓ 伺服器已保存有效 Token' : '✓ Server token ready'}
+                          </span>
+                        )}
+                      </label>
+                      {githubToken && (
+                        <button
+                          type="button"
+                          onClick={handleClearToken}
+                          className="text-[11px] text-rose-300 hover:text-rose-200 underline"
+                        >
+                          {lang === 'zh' ? '清除已存 Token' : 'Clear Token'}
+                        </button>
+                      )}
+                    </div>
                     <input
                       type="password"
                       value={githubToken || ''}
-                      onChange={(e) => setGithubToken(e.target.value)}
-                      placeholder="ghp_xxxxxxxxxxxxxxxxxxxx"
+                      onChange={(e) => {
+                        setGithubToken(e.target.value);
+                        if (pushError) setPushError(null);
+                      }}
+                      onBlur={(e) => {
+                        const clean = sanitizeGitHubToken(e.target.value);
+                        if (clean !== e.target.value) setGithubToken(clean);
+                      }}
+                      placeholder={hasServerToken ? (lang === 'zh' ? '（留空將使用伺服器已設定之 PAT，或輸入新 Token 覆蓋）' : 'Leave blank to use server PAT, or enter new token') : 'ghp_xxxxxxxxxxxxxxxxxxxx 或 github_pat_...'}
                       className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
                     />
                     <div className="text-[11px] text-slate-400 mt-1">
@@ -1595,8 +1874,8 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${JSON.stringify(allPrayers, nul
                   </p>
                   <p>
                     {lang === 'zh'
-                      ? '4. 您無需手動打開終端機或 Git 命令列，一切皆在網頁端一鍵完成！'
-                      : '4. Fully automated without requiring command-line tools.'}
+                      ? '4. 每日經文靈修已內建 GitHub Actions 每日自動排程（每日加州時間午夜自動更新 `public/daily-devotion.json` 與 `dailyDevotionData.ts` 並提交至 GitHub），同時支援 Cloudflare Pages 邊緣函數每日即時更新。若需在 GitHub 上用 Gemini AI 每日產生全新靈修文章，可至 GitHub Repository Settings -> Secrets 新增 `GEMINI_API_KEY`；即使未設定，排程亦會每天自動更新當日經文靈修！'
+                      : '4. Daily Scripture Devotion includes an automated GitHub Actions schedule updating daily at California midnight, backed by Cloudflare Pages Functions.'}
                   </p>
                 </div>
               </div>

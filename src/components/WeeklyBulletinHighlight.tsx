@@ -5,6 +5,7 @@ import { BookOpen, Bookmark, Phone, Sparkles, CheckCircle2, ChevronLeft, Chevron
 import { translateDateWeekdayToEn, translateScriptureToEn } from '../utils/translationHelper';
 import { getWeekScheduleFromAnnual } from '../data/annualBibleReading';
 import { AnnualBibleReadingModal } from './AnnualBibleReadingModal';
+import xmasSnowBgUrl from '../assets/images/christmas_snow_parchment_1796665789746.jpg';
 
 interface WeeklyHighlightProps {
   lang: Language;
@@ -50,6 +51,12 @@ export const WeeklyBulletinHighlight: React.FC<WeeklyHighlightProps> = ({ lang }
     return () => window.removeEventListener('canaan_bulletin_updated', handleBulletinUpdated as EventListener);
   }, []);
 
+  useEffect(() => {
+    const handleOpenBible = () => setIsAnnualModalOpen(true);
+    window.addEventListener('canaan_open_annual_bible_reading', handleOpenBible);
+    return () => window.removeEventListener('canaan_open_annual_bible_reading', handleOpenBible);
+  }, []);
+
   const memoryVerse = lang === 'zh'
     ? (bulletinData?.memoryVerse || WEEKLY_BIBLE_READING.memoryVerseZh)
     : (bulletinData?.memoryVerseEn || WEEKLY_BIBLE_READING.memoryVerseEn || bulletinData?.memoryVerse);
@@ -64,8 +71,17 @@ export const WeeklyBulletinHighlight: React.FC<WeeklyHighlightProps> = ({ lang }
   const readingRange = lang === 'zh' ? autoWeeklyPlan.rangeZh : autoWeeklyPlan.rangeEn;
 
   return (
-    <section className="py-16 bg-gradient-to-b from-amber-50/80 via-white to-slate-50 border-y border-amber-200/60 text-slate-800">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
+    <section id="bulletin" className="py-16 bg-[#faf7f2] border-y border-red-900/15 text-slate-800 scroll-mt-20 relative overflow-hidden">
+      <div className="absolute inset-0 pointer-events-none select-none overflow-hidden">
+        <img
+          src={xmasSnowBgUrl}
+          alt=""
+          aria-hidden="true"
+          className="w-full h-full object-cover opacity-65"
+        />
+        <div className="absolute inset-0 bg-gradient-to-b from-[#faf7f2]/75 via-[#faf7f2]/65 to-[#faf7f2]/85" />
+      </div>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10 relative z-10">
         
         {/* Header with Annual Theme */}
         <div className="text-center space-y-3 max-w-3xl mx-auto">
@@ -86,7 +102,7 @@ export const WeeklyBulletinHighlight: React.FC<WeeklyHighlightProps> = ({ lang }
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
           
           {/* Card 1: Memory Verse of the Week (背誦經文) */}
-          <div className="lg:col-span-4 bg-amber-900 text-amber-50 rounded-3xl p-6 sm:p-8 shadow-xl relative overflow-hidden flex flex-col justify-between border border-amber-800">
+          <div className="lg:col-span-4 bg-gradient-to-br from-[#113a29] via-[#0d2d20] to-[#5a1217] text-amber-50 rounded-3xl p-6 sm:p-8 shadow-xl relative overflow-hidden flex flex-col justify-between border border-amber-400/35">
             <div className="absolute top-0 right-0 -mr-10 -mt-10 w-40 h-40 bg-amber-600/20 rounded-full blur-2xl pointer-events-none" />
 
             <div className="space-y-4 relative z-10">
@@ -122,7 +138,7 @@ export const WeeklyBulletinHighlight: React.FC<WeeklyHighlightProps> = ({ lang }
                       {lang === 'zh' ? '【每日讀經進度】' : 'Daily Bible Reading Plan'}
                     </h3>
                     <div className="text-[10px] text-amber-800 font-medium">
-                      {lang === 'zh' ? '《靈命日糧》全年通讀聖經' : 'Daily Bread 365 Plan'}
+                      {lang === 'zh' ? '全年通讀聖經計畫' : 'Annual Bible Reading Plan'}
                     </div>
                   </div>
                 </div>

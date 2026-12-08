@@ -29,6 +29,32 @@ import { PrayerRequest, Language } from '../types';
 import { INITIAL_PRAYERS, PRAYERS_DATA_VERSION } from '../data/prayersData';
 import { deduplicatePrayers } from '../utils/prayerHelper';
 
+const sanitizeGitHubToken = (raw: string): string => {
+  if (!raw) return '';
+  return raw
+    .trim()
+    .replace(/^["']|["']$/g, '')
+    .replace(/^(?:Bearer|token)\s+/i, '')
+    .replace(/[\s\u200B-\u200D\uFEFF]/g, '');
+};
+
+const fetchGitHubWithFallback = async (
+  url: string,
+  token: string,
+  init: RequestInit = {}
+): Promise<Response> => {
+  const headers = new Headers(init.headers || {});
+  headers.set('Accept', 'application/vnd.github+json');
+  headers.set('X-GitHub-Api-Version', '2022-11-28');
+  headers.set('Authorization', `Bearer ${token}`);
+  let res = await fetch(url, { ...init, headers });
+  if (res.status === 401) {
+    headers.set('Authorization', `token ${token}`);
+    res = await fetch(url, { ...init, headers });
+  }
+  return res;
+};
+
 interface PrayerGitHubSyncModalProps {
   lang: Language;
   isOpen: boolean;
@@ -52,17 +78,20 @@ export const PrayerGitHubSyncModal: React.FC<PrayerGitHubSyncModalProps> = ({
 
   // GitHub Direct Push Configuration
   const [githubToken, setGithubToken] = useState(() => {
-    return localStorage.getItem('canaan_github_pat') || 
-           localStorage.getItem('canaan_github_prayers_pat') || 
-           localStorage.getItem('canaan_github_sermons_pat') || '';
+    const raw =
+      localStorage.getItem('canaan_github_pat') ||
+      localStorage.getItem('canaan_github_prayers_pat') ||
+      localStorage.getItem('canaan_github_sermons_pat') ||
+      '';
+    return sanitizeGitHubToken(raw);
   });
   const [repoOwner, setRepoOwner] = useState(() => {
     return localStorage.getItem('canaan_github_owner') || 
-           localStorage.getItem('canaan_github_prayers_owner') || 'canaannewlife';
+           localStorage.getItem('canaan_github_prayers_owner') || 'web310';
   });
   const [repoName, setRepoName] = useState(() => {
     return localStorage.getItem('canaan_github_repo') || 
-           localStorage.getItem('canaan_github_prayers_repo') || 'canaan-shin-sheng-church';
+           localStorage.getItem('canaan_github_prayers_repo') || 'canaan20260817002';
   });
   const [branch, setBranch] = useState(() => {
     return localStorage.getItem('canaan_github_branch') || 
@@ -71,6 +100,7 @@ export const PrayerGitHubSyncModal: React.FC<PrayerGitHubSyncModalProps> = ({
   const [filePath, setFilePath] = useState(() => {
     return localStorage.getItem('canaan_github_prayers_path') || 'src/data/prayersData.ts';
   });
+  const [hasServerToken, setHasServerToken] = useState(false);
   const [customCommitMsg, setCustomCommitMsg] = useState('');
   
   // Push status
@@ -85,9 +115,10 @@ export const PrayerGitHubSyncModal: React.FC<PrayerGitHubSyncModalProps> = ({
 
   // Save config to localStorage
   useEffect(() => {
-    if (githubToken) {
-      localStorage.setItem('canaan_github_pat', githubToken.trim());
-      localStorage.setItem('canaan_github_prayers_pat', githubToken.trim());
+    const clean = sanitizeGitHubToken(githubToken);
+    if (clean) {
+      localStorage.setItem('canaan_github_pat', clean);
+      localStorage.setItem('canaan_github_prayers_pat', clean);
     }
     if (repoOwner) {
       localStorage.setItem('canaan_github_owner', repoOwner.trim());
@@ -105,6 +136,39 @@ export const PrayerGitHubSyncModal: React.FC<PrayerGitHubSyncModalProps> = ({
       localStorage.setItem('canaan_github_prayers_path', filePath.trim());
     }
   }, [githubToken, repoOwner, repoName, branch, filePath]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    fetch('/api/github/config')
+      .then(r => (r.ok ? r.json() : null))
+      .then(cfg => {
+        if (!cfg) return;
+        setHasServerToken(Boolean(cfg.hasServerToken));
+        const savedOwner = localStorage.getItem('canaan_github_owner');
+        const savedRepo = localStorage.getItem('canaan_github_repo');
+        if (cfg.owner && (!savedOwner || savedOwner === 'canaannewlife')) {
+          setRepoOwner(cfg.owner);
+          localStorage.setItem('canaan_github_owner', cfg.owner);
+          localStorage.setItem('canaan_github_prayers_owner', cfg.owner);
+        }
+        if (cfg.repo && (!savedRepo || savedRepo === 'canaan-shin-sheng-church')) {
+          setRepoName(cfg.repo);
+          localStorage.setItem('canaan_github_repo', cfg.repo);
+          localStorage.setItem('canaan_github_prayers_repo', cfg.repo);
+        }
+      })
+      .catch(() => {});
+  }, [isOpen]);
+
+  const handleClearToken = () => {
+    setGithubToken('');
+    setPushError(null);
+    try {
+      localStorage.removeItem('canaan_github_pat');
+      localStorage.removeItem('canaan_github_prayers_pat');
+      localStorage.removeItem('canaan_github_sermons_pat');
+    } catch {}
+  };
 
   if (!isOpen) return null;
 
@@ -166,13 +230,39 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${prayersJson};
     URL.revokeObjectURL(url);
   };
 
+  const formatGitHubHttpError = (status: number, errMsg: string, owner: string, repo: string): string => {
+    if (status === 401 || errMsg.includes('Bad credentials') || errMsg.includes('401')) {
+      return lang === 'zh'
+        ? 'GitHub 身份驗證失敗 (401 Bad credentials)。請點擊下方「清除舊 Token」並貼上新的有效 Personal Access Token (PAT)。'
+        : 'GitHub Authentication failed (401 Bad credentials). Please clear the saved token and enter a valid Personal Access Token.';
+    }
+    if (status === 403 || errMsg.includes('Resource not accessible')) {
+      return lang === 'zh'
+        ? `GitHub 權限不足 (403)。請確認您的 PAT 對倉庫「${owner}/${repo}」具備寫入權限。`
+        : `GitHub permission denied (403). Ensure your PAT has write access to ${owner}/${repo}.`;
+    }
+    if (status === 404) {
+      return lang === 'zh'
+        ? `找不到 GitHub 倉庫「${owner}/${repo}」(404 Not Found)，或此 Token 無權讀取該倉庫。`
+        : `Repository ${owner}/${repo} not found (404) or inaccessible with this token.`;
+    }
+    return errMsg;
+  };
+
   // Direct GitHub Push handler
   const handlePushToGitHub = async () => {
-    if (!githubToken.trim()) {
+    const token = sanitizeGitHubToken(githubToken);
+    if (token !== githubToken) setGithubToken(token);
+    const owner = repoOwner.trim();
+    const repo = repoName.trim();
+    const targetBranch = branch.trim() || 'main';
+    const targetPath = filePath.trim() || 'src/data/prayersData.ts';
+
+    if (!token && !hasServerToken) {
       setPushError(lang === 'zh' ? '請輸入 GitHub Personal Access Token (PAT)' : 'Please enter your GitHub PAT token');
       return;
     }
-    if (!repoOwner.trim() || !repoName.trim()) {
+    if (!owner || !repo) {
       setPushError(lang === 'zh' ? '請填寫倉庫擁有者與專案名稱' : 'Please provide repository owner and name');
       return;
     }
@@ -188,51 +278,75 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${prayersJson};
       setPushStep(lang === 'zh' ? '正在嘗試透過後端 API 同步至 GitHub...' : 'Syncing via backend API...');
 
       // 1. Try server backend endpoint first
-      const backendRes = await fetch('/api/github/sync-prayers', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          token: githubToken.trim(),
-          owner: repoOwner.trim(),
-          repo: repoName.trim(),
-          branch: branch.trim() || 'main',
-          path: filePath.trim() || 'src/data/prayersData.ts',
-          prayers: dedupedList,
-          commitMessage: defaultCommit
-        })
-      });
-
-      if (backendRes.ok) {
-        const result = await backendRes.json();
-        setPushSuccessResult({
-          commitSha: result.commitSha || 'latest',
-          commitUrl: result.commitUrl || `https://github.com/${repoOwner.trim()}/${repoName.trim()}`,
-          date: new Date().toLocaleTimeString()
+      let shouldFallbackToClient = false;
+      try {
+        const backendRes = await fetch('/api/github/sync-prayers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            token,
+            owner,
+            repo,
+            branch: targetBranch,
+            path: targetPath,
+            prayers: dedupedList,
+            commitMessage: defaultCommit
+          })
         });
-        setIsPushing(false);
+
+        const contentType = backendRes.headers.get('content-type') || '';
+        if (backendRes.ok) {
+          const result = await backendRes.json();
+          if (token) {
+            fetch('/api/github/config', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ token, owner, repo, branch: targetBranch })
+            }).then(() => setHasServerToken(true)).catch(() => {});
+          }
+          setPushSuccessResult({
+            commitSha: result.commitSha || 'latest',
+            commitUrl: result.commitUrl || `https://github.com/${owner}/${repo}`,
+            date: new Date().toLocaleTimeString()
+          });
+          return;
+        } else if (contentType.includes('application/json')) {
+          const errData = await backendRes.json().catch(() => ({}));
+          if (errData && errData.error) {
+            setPushError(formatGitHubHttpError(backendRes.status, errData.error, owner, repo));
+            return;
+          }
+          if (backendRes.status === 401 || backendRes.status === 403 || backendRes.status === 404) {
+            setPushError(formatGitHubHttpError(backendRes.status, `HTTP ${backendRes.status}`, owner, repo));
+            return;
+          }
+          shouldFallbackToClient = true;
+        } else {
+          shouldFallbackToClient = true;
+        }
+      } catch {
+        shouldFallbackToClient = true;
+      }
+
+      if (!shouldFallbackToClient) return;
+
+      // 2. Fallback directly to client-side GitHub REST API
+      setPushStep(lang === 'zh' ? '正在驗證倉庫權限並提交變更...' : 'Validating and committing directly to GitHub REST API...');
+
+      const preCheckRes = await fetchGitHubWithFallback(
+        `https://api.github.com/repos/${owner}/${repo}`,
+        token
+      );
+      if (!preCheckRes.ok) {
+        const errData = await preCheckRes.json().catch(() => ({}));
+        setPushError(formatGitHubHttpError(preCheckRes.status, errData.message || `HTTP ${preCheckRes.status}`, owner, repo));
         return;
       }
 
-      // 2. Fallback directly to client-side GitHub REST API
-      setPushStep(lang === 'zh' ? '正在直接向 GitHub REST API 提交變更...' : 'Committing directly to GitHub REST API...');
-
-      const token = githubToken.trim();
-      const owner = repoOwner.trim();
-      const repo = repoName.trim();
-      const targetBranch = branch.trim() || 'main';
-      const targetPath = filePath.trim() || 'src/data/prayersData.ts';
-
-      // Get current file sha if existing
       let currentSha: string | undefined = undefined;
       try {
         const getUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${targetPath}?ref=${targetBranch}`;
-        const getRes = await fetch(getUrl, {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            Accept: 'application/vnd.github+json',
-            'X-GitHub-Api-Version': '2022-11-28'
-          }
-        });
+        const getRes = await fetchGitHubWithFallback(getUrl, token);
         if (getRes.ok) {
           const fileData = await getRes.json();
           currentSha = fileData.sha;
@@ -241,18 +355,12 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${prayersJson};
         // file might be new
       }
 
-      // PUT contents to GitHub
       const putUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${targetPath}`;
       const base64Content = btoa(unescape(encodeURIComponent(tsContent)));
 
-      const putRes = await fetch(putUrl, {
+      const putRes = await fetchGitHubWithFallback(putUrl, token, {
         method: 'PUT',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: 'application/vnd.github+json',
-          'Content-Type': 'application/json',
-          'X-GitHub-Api-Version': '2022-11-28'
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: defaultCommit,
           content: base64Content,
@@ -263,7 +371,8 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${prayersJson};
 
       if (!putRes.ok) {
         const errData = await putRes.json().catch(() => ({}));
-        throw new Error(errData.message || `GitHub API returned ${putRes.status} ${putRes.statusText}`);
+        setPushError(formatGitHubHttpError(putRes.status, errData.message || `GitHub API returned ${putRes.status} ${putRes.statusText}`, owner, repo));
+        return;
       }
 
       const commitResult = await putRes.json();
@@ -273,8 +382,8 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${prayersJson};
         date: new Date().toLocaleTimeString()
       });
     } catch (err: any) {
-      console.error('GitHub Push Error:', err);
-      setPushError(err.message || (lang === 'zh' ? '推送到 GitHub 失敗，請確認 Token 權限與網路狀態' : 'Push failed. Please check token permissions.'));
+      console.warn('GitHub Push notice:', err?.message || err);
+      setPushError(err?.message || (lang === 'zh' ? '推送到 GitHub 失敗，請確認 Token 權限與網路狀態' : 'Push failed. Please check token permissions.'));
     } finally {
       setIsPushing(false);
       setPushStep('');
@@ -413,9 +522,20 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${prayersJson};
               {pushError && (
                 <div className="p-4 rounded-xl bg-rose-950/70 border border-rose-500/50 text-rose-200 text-xs flex items-start space-x-3">
                   <AlertCircle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
-                  <div>
-                    <div className="font-bold text-rose-100 mb-1">{lang === 'zh' ? '同步失敗' : 'Push Error'}</div>
-                    <div>{pushError}</div>
+                  <div className="flex-1 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-bold text-rose-100">{lang === 'zh' ? '同步失敗' : 'Push Error'}</div>
+                      {githubToken && (
+                        <button
+                          type="button"
+                          onClick={handleClearToken}
+                          className="px-2 py-1 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 rounded text-[11px] font-semibold transition-colors"
+                        >
+                          {lang === 'zh' ? '🗑️ 清除舊 Token 重新輸入' : '🗑️ Clear Saved Token'}
+                        </button>
+                      )}
+                    </div>
+                    <div className="whitespace-pre-line">{pushError}</div>
                   </div>
                 </div>
               )}
@@ -423,26 +543,49 @@ export const INITIAL_PRAYERS: PrayerRequest[] = ${prayersJson};
               {/* Repository Parameters Form */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-slate-950/50 p-4 rounded-xl border border-slate-800">
                 <div className="space-y-1.5 md:col-span-2">
-                  <label className="text-xs font-semibold text-slate-300 flex items-center justify-between">
+                  <label className="text-xs font-semibold text-slate-300 flex items-center justify-between gap-2">
                     <span className="flex items-center space-x-1.5">
                       <Key className="w-3.5 h-3.5 text-amber-400" />
                       <span>GitHub Personal Access Token (PAT)</span>
+                      {hasServerToken && (
+                        <span className="text-[11px] font-medium text-emerald-400">
+                          {lang === 'zh' ? '✓ 伺服器已保存有效 Token' : '✓ Server token ready'}
+                        </span>
+                      )}
                     </span>
-                    <a
-                      href="https://github.com/settings/tokens/new?scopes=repo&description=Canaan-Church-Prayer-Sync"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-amber-400 hover:underline text-[11px] flex items-center space-x-1"
-                    >
-                      <span>{lang === 'zh' ? '點此建立 Token (需要 repo 權限)' : 'Create PAT token'}</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
+                    <span className="flex items-center space-x-3">
+                      {githubToken && (
+                        <button
+                          type="button"
+                          onClick={handleClearToken}
+                          className="text-rose-300 hover:underline text-[11px]"
+                        >
+                          {lang === 'zh' ? '清除已存 Token' : 'Clear Token'}
+                        </button>
+                      )}
+                      <a
+                        href="https://github.com/settings/tokens/new?scopes=repo&description=Canaan-Church-Prayer-Sync"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-amber-400 hover:underline text-[11px] flex items-center space-x-1"
+                      >
+                        <span>{lang === 'zh' ? '點此建立 Token (需要 repo 權限)' : 'Create PAT token'}</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </span>
                   </label>
                   <input
                     type="password"
                     value={githubToken}
-                    onChange={e => setGithubToken(e.target.value)}
-                    placeholder="ghp_xxxxxxxxxxxxxxxxxxxx"
+                    onChange={e => {
+                      setGithubToken(e.target.value);
+                      if (pushError) setPushError(null);
+                    }}
+                    onBlur={e => {
+                      const clean = sanitizeGitHubToken(e.target.value);
+                      if (clean !== e.target.value) setGithubToken(clean);
+                    }}
+                    placeholder={hasServerToken ? (lang === 'zh' ? '（留空將使用伺服器已設定之 PAT，或輸入新 Token 覆蓋）' : 'Leave blank to use server PAT, or enter new token') : 'ghp_xxxxxxxxxxxxxxxxxxxx 或 github_pat_...'}
                     className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-rose-500 font-mono"
                   />
                 </div>

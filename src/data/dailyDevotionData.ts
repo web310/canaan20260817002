@@ -26,6 +26,31 @@ export interface DailyDevotion {
 
 export const DAILY_DEVOTIONS: DailyDevotion[] = [
   {
+    "id": 79048,
+    "dateStr": "2026-12-07",
+    "titleZh": "看人的內心",
+    "titleEn": "The Heart of the Matter",
+    "authorZh": "比爾·克勞德",
+    "authorEn": "Bill Crowder",
+    "passageReadingZh": "撒母耳記上 16:6-12",
+    "passageReadingEn": "1 Samuel 16:6-12",
+    "verseZh": "耶和華不像人看人：人是看外貌；耶和華是看內心。",
+    "verseEn": "The LORD does not look at the things people look at. People look at the outward appearance, but the LORD looks at the heart.",
+    "referenceZh": "撒母耳記上 16 章 7 節",
+    "referenceEn": "1 Samuel 16:7",
+    "reflectionZh": "在看待身邊的人或評估自己時，你是否容易被外在的成就、容貌、名聲所吸引或受限？今天你如何學習用上帝的眼光看待別人真誠的內心？",
+    "reflectionEn": "Do you often find yourself judging people—or evaluating yourself—based on status, appearance, or credentials? How can you cultivate God's perspective to look at the heart today?",
+    "prayerZh": "鑒察人心的主啊，求祢保守我的心，不被這世界的浮華外表所迷惑。賜我屬靈的智慧與敏銳，使我看見祢在每個人生命中的獨特造作，並在祢面前保守清潔純全的內心。奉主耶穌的名禱告，阿們！",
+    "prayerEn": "Lord who searches every heart, deliver me from being swayed by outward appearances. Grant me spiritual vision to honor what You value, and purify my inner thoughts and motives before You. In Jesus' name, Amen.",
+    "thoughtZh": "世人看重包裝與外貌，但上帝在尋找一顆對祂專一純潔的心。",
+    "thoughtEn": "The world values outward prestige, but God seeks a sincere and humble heart devoted to Him.",
+    "contentZh": "當先知撒母耳前往耶西的家膏立以色列新王時，看見身材高大、氣宇不凡的以利押，心想：「耶和華的受膏者必定在他面前。」然而上帝立刻對撒母耳說：「不要看他的外貌和他身材高大……人是看外貌；耶和華是看內心。」最終，上帝揀選了正在野地忠心牧羊、甚至沒被家人叫來列席的少年大衛。\n\n比爾·克勞德提醒我們，人類天生容易被外表的亮麗、口才或地位所吸引，但真正決定一個人品格與神國價值的，是那顆隱藏在深處、願意謙卑順服神的心靈。今天，讓我們將焦點放在上帝所看重的內心，活出真誠無偽的生命。",
+    "contentEn": "When Samuel arrived in Bethlehem to anoint Israel's next king, he was impressed by Eliab's commanding stature. But God reminded him: \"People look at outward appearance, but the Lord looks at the heart.\" The chosen shepherd boy David was out tending the flock. God looks not at worldly credentials, but at hearts devoted to Him in truth.",
+    "sourceNameZh": "每日經文靈修",
+    "sourceNameEn": "Daily Devotional",
+    "sourceUrl": "#"
+  },
+  {
     "id": 109,
     "dateStr": "2026-09-18",
     "titleZh": "尋求祂的國",
@@ -785,22 +810,60 @@ export function saveDevotionToCache(dev: DailyDevotion): void {
   }
 }
 
-// Client helper to fetch today's or any date's devotion from server API
+// Client helper to fetch today's or any date's devotion from server API or GitHub Actions daily JSON
 export async function fetchServerDailyDevotion(customDateStr?: string): Promise<DailyDevotion | null> {
+  const targetDate =
+    customDateStr ||
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Los_Angeles',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date());
+
   try {
     const url = customDateStr
       ? `/api/daily-devotion/get?date=${encodeURIComponent(customDateStr)}`
       : '/api/daily-devotion/today';
     const res = await fetch(url);
-    if (!res.ok) return null;
-    const data = await res.json();
-    if (data && data.devotion) {
-      saveDevotionToCache(data.devotion);
-      return data.devotion;
+    const contentType = res.headers.get('content-type') || '';
+    if (res.ok && contentType.includes('application/json')) {
+      const data = await res.json();
+      if (data && data.devotion && data.devotion.verseZh) {
+        const normalized: DailyDevotion = {
+          ...data.devotion,
+          dateStr: data.devotion.dateStr || targetDate
+        };
+        saveDevotionToCache(normalized);
+        return normalized;
+      }
+    }
+  } catch {
+    // fall through to static daily JSON
+  }
+
+  // Fallback for static hosting (GitHub Pages / Cloudflare static assets): read daily-devotion.json updated daily by GitHub Actions
+  try {
+    const staticRes = await fetch(`/daily-devotion.json?t=${Math.floor(Date.now() / 60000)}`);
+    const contentType = staticRes.headers.get('content-type') || '';
+    if (staticRes.ok && contentType.includes('application/json')) {
+      const payload = await staticRes.json();
+      const matched =
+        payload?.recent?.[targetDate] ||
+        (payload?.today?.dateStr === targetDate ? payload.today : null);
+      if (matched && matched.verseZh) {
+        const normalized: DailyDevotion = {
+          ...matched,
+          dateStr: targetDate
+        };
+        saveDevotionToCache(normalized);
+        return normalized;
+      }
     }
   } catch {
     // ignore network issues
   }
+
   return null;
 }
 
@@ -826,13 +889,16 @@ export function getTodayDevotion(customDate?: Date) {
   const diff = d.getTime() - startOfYear.getTime();
   const oneDay = 1000 * 60 * 60 * 24;
   const dayOfYear = Math.floor(diff / oneDay);
-  const idx = Math.abs(dayOfYear - 1) % DAILY_DEVOTIONS.length;
 
-  const rawDevotion = matched || DAILY_DEVOTIONS[idx] || DAILY_DEVOTIONS[0];
+  const richPool = DAILY_DEVOTIONS.filter(dev => Boolean(dev.titleZh && dev.reflectionZh && dev.prayerZh));
+  const pool = richPool.length > 0 ? richPool : DAILY_DEVOTIONS;
+  const idx = Math.abs(dayOfYear - 1) % pool.length;
+
+  const rawDevotion = matched || pool[idx] || DAILY_DEVOTIONS[0];
 
   const devotion: DailyDevotion = {
     ...rawDevotion,
-    dateStr: rawDevotion.dateStr || fullDateKey,
+    dateStr: matched ? (matched.dateStr || fullDateKey) : fullDateKey,
     titleZh: rawDevotion.titleZh || '今日靈修默想',
     titleEn: rawDevotion.titleEn || 'Daily Devotion',
     reflectionZh: rawDevotion.reflectionZh || "你曾經歷哪些事，使你想起上帝慈愛地看顧你？上帝永恆不變的愛，對你來說有何意義？",

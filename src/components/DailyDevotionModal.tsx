@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { DailyDevotion } from '../data/dailyDevotionData';
+import React, { useState, useEffect, useMemo } from 'react';
+import { DailyDevotion, DAILY_DEVOTIONS, loadCachedDevotions, fetchServerDailyDevotion } from '../data/dailyDevotionData';
 import { Language } from '../types';
 import {
   X,
@@ -8,11 +8,14 @@ import {
   ExternalLink,
   Copy,
   Check,
-  Share2,
   Sparkles,
   Sun,
-  Heart,
-  Quote
+  Quote,
+  Search,
+  ChevronLeft,
+  ChevronRight,
+  RotateCcw,
+  RefreshCw
 } from 'lucide-react';
 
 interface DailyDevotionModalProps {
@@ -32,32 +35,182 @@ export const DailyDevotionModal: React.FC<DailyDevotionModalProps> = ({
   formattedDateEn,
   lang
 }) => {
+  const [activeDevotion, setActiveDevotion] = useState<DailyDevotion>(devotion);
   const [copied, setCopied] = useState(false);
   const [fontScale, setFontScale] = useState<'normal' | 'large' | 'huge'>('large');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [showSearchDropdown, setShowSearchDropdown] = useState(false);
+  const [dateInputVal, setDateInputVal] = useState(activeDevotion.dateStr || '');
+  const [isLoadingDate, setIsLoadingDate] = useState(false);
 
-  if (!isOpen) return null;
+  // Sync activeDevotion with incoming devotion prop when opened or updated
+  useEffect(() => {
+    setActiveDevotion(devotion);
+    if (devotion.dateStr) {
+      setDateInputVal(devotion.dateStr);
+    }
+  }, [devotion, isOpen]);
 
-  const dateText = lang === 'zh' ? formattedDateZh : formattedDateEn;
-  const title = lang === 'zh' ? (devotion.titleZh || '美好的團契') : (devotion.titleEn || 'What a Fellowship');
-  const verse = lang === 'zh' ? devotion.verseZh : devotion.verseEn;
-  const reference = lang === 'zh' ? devotion.referenceZh : devotion.referenceEn;
-  const reading = lang === 'zh' ? (devotion.passageReadingZh || devotion.referenceZh) : (devotion.passageReadingEn || devotion.referenceEn);
-  const author = lang === 'zh' ? (devotion.authorZh || '雷翠霞') : (devotion.authorEn || 'Poh Fang Chia');
-  const reflection = lang === 'zh' ? devotion.reflectionZh : devotion.reflectionEn;
-  const prayer = lang === 'zh' ? devotion.prayerZh : devotion.prayerEn;
-  const thought = lang === 'zh' ? devotion.thoughtZh : devotion.thoughtEn;
-  const content = lang === 'zh' ? devotion.contentZh : devotion.contentEn;
-  const odbmUrl = devotion.sourceUrl || 'https://www.odbm.org/tc/devotionals';
+  // Combined master list of devotions (local archive + dynamic server cache)
+  const allKnownDevotions = useMemo(() => {
+    const cached = loadCachedDevotions();
+    const map = new Map<string, DailyDevotion>();
+    [...DAILY_DEVOTIONS, ...cached].forEach(d => {
+      const key = d.dateStr || `id_${d.id}`;
+      if (!map.has(key)) {
+        map.set(key, d);
+      }
+    });
+    return Array.from(map.values());
+  }, [activeDevotion]);
+
+  // Dynamic quick dates calculated relative to current date
+  const quickDateItems = useMemo(() => {
+    const items = [];
+    const now = new Date();
+    for (let offset = 0; offset <= 6; offset++) {
+      const d = new Date(now);
+      d.setDate(now.getDate() - offset);
+      const y = d.getFullYear();
+      const m = d.getMonth() + 1;
+      const day = d.getDate();
+      const pad = (n: number) => n.toString().padStart(2, '0');
+      const dateStr = `${y}-${pad(m)}-${pad(day)}`;
+
+      const found = allKnownDevotions.find(item => item.dateStr === dateStr);
+      let labelZh = `${m}/${day}`;
+      let labelEn = `${m}/${day}`;
+      if (offset === 0) {
+        labelZh = `今天 ${m}/${day}`;
+        labelEn = `Today ${m}/${day}`;
+      } else if (offset === 1) {
+        labelZh = `昨天 ${m}/${day}`;
+        labelEn = `Yesterday ${m}/${day}`;
+      }
+
+      items.push({
+        dateStr,
+        labelZh,
+        labelEn,
+        tag: found?.titleZh || (offset === 0 ? '今日靈修' : '靈修默想')
+      });
+    }
+    return items;
+  }, [allKnownDevotions]);
+
+  // Filtered devotionals based on search query
+  const filteredDevotions = searchQuery.trim()
+    ? allKnownDevotions.filter(item => {
+        const raw = searchQuery.trim().toLowerCase();
+        // Normalize date searches like "9/18", "09/18", "9-18", "9月18日", "2026-09-18"
+        const cleanDate = raw.replace(/月/, '-').replace(/日/, '').replace(/\//g, '-');
+
+        const tZh = (item.titleZh || '').toLowerCase();
+        const tEn = (item.titleEn || '').toLowerCase();
+        const rZh = (item.referenceZh || '').toLowerCase();
+        const rEn = (item.referenceEn || '').toLowerCase();
+        const pZh = (item.passageReadingZh || '').toLowerCase();
+        const pEn = (item.passageReadingEn || '').toLowerCase();
+        const vZh = (item.verseZh || '').toLowerCase();
+        const cZh = (item.contentZh || '').toLowerCase();
+        const dStr = (item.dateStr || '').toLowerCase();
+
+        const matchDate = dStr.includes(raw) || dStr.includes(cleanDate) ||
+          (raw === '今天' && (item.id === devotion.id || item.dateStr === devotion.dateStr)) ||
+          (raw === '昨天' && quickDateItems[1] && item.dateStr === quickDateItems[1].dateStr);
+
+        return matchDate || tZh.includes(raw) || tEn.includes(raw) || rZh.includes(raw) || rEn.includes(raw) ||
+          pZh.includes(raw) || pEn.includes(raw) || vZh.includes(raw) || cZh.includes(raw);
+      })
+    : [];
+
+  const handleSelectDate = async (dateVal: string) => {
+    setDateInputVal(dateVal);
+    const match = allKnownDevotions.find(d => d.dateStr === dateVal);
+    if (match) {
+      setActiveDevotion(match);
+      setSearchQuery('');
+      setShowSearchDropdown(false);
+      return;
+    }
+
+    // Try on-demand fetch from server auto-generator if not in local cache
+    try {
+      setIsLoadingDate(true);
+      const serverDev = await fetchServerDailyDevotion(dateVal);
+      if (serverDev) {
+        setActiveDevotion(serverDev);
+        setSearchQuery('');
+        setShowSearchDropdown(false);
+        return;
+      }
+    } catch {
+      // fallback to search prompt
+    } finally {
+      setIsLoadingDate(false);
+    }
+
+    setSearchQuery(dateVal);
+    setShowSearchDropdown(true);
+  };
 
   const handleCopy = () => {
     const textToCopy = lang === 'zh'
-      ? `【加南今日經文靈修 • ${dateText}】\n主題：《${title}》\n讀經：${reading}\n\n📖 今日經文：\n“${verse}”（${reference}）\n\n💡 反思：\n${reflection}\n\n🙏 禱告：\n${prayer}\n\n🌱 勉勵默想：\n${thought}\n\n🌐 靈修出處：靈命日糧 (www.odbm.org/tc/devotionals)\n加南新生基督教會 祝福您！`
-      : `[Canaan Daily Devotion • ${dateText}]\nTitle: "${title}"\nPassage: ${reading}\n\n📖 Today's Scripture:\n"${verse}" (${reference})\n\n💡 Reflection:\n${reflection}\n\n🙏 Prayer:\n${prayer}\n\n🌱 Devotional Thought:\n${thought}\n\n🌐 Source: Our Daily Bread (www.odbm.org)\nCanaan Shin Sheng Christian Church wishes you a blessed day!`;
+      ? `【加南今日經文靈修 • ${activeDateText}】\n主題：《${title}》\n讀經：${reading}\n\n📖 今日經文：\n“${verse}”（${reference}）\n\n💡 反思：\n${reflection}\n\n🙏 禱告：\n${prayer}\n\n🌱 勉勵默想：\n${thought}\n\n加南新生基督教會 祝福您！`
+      : `[Canaan Daily Devotion • ${activeDateText}]\nTitle: "${title}"\nPassage: ${reading}\n\n📖 Today's Scripture:\n"${verse}" (${reference})\n\n💡 Reflection:\n${reflection}\n\n🙏 Prayer:\n${prayer}\n\n🌱 Devotional Thought:\n${thought}\n\nCanaan Shin Sheng Christian Church wishes you a blessed day!`;
 
     navigator.clipboard.writeText(textToCopy);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
+
+  const currentIndex = allKnownDevotions.findIndex(d => d.id === activeDevotion.id || (d.dateStr && d.dateStr === activeDevotion.dateStr));
+
+  const handlePrev = () => {
+    if (currentIndex > 0) {
+      setActiveDevotion(allKnownDevotions[currentIndex - 1]);
+    }
+  };
+
+  const handleNext = () => {
+    if (currentIndex >= 0 && currentIndex < allKnownDevotions.length - 1) {
+      setActiveDevotion(allKnownDevotions[currentIndex + 1]);
+    }
+  };
+
+  const handleResetToToday = () => {
+    setActiveDevotion(devotion);
+    if (devotion.dateStr) setDateInputVal(devotion.dateStr);
+    setSearchQuery('');
+    setShowSearchDropdown(false);
+  };
+
+  if (!isOpen) return null;
+
+  // Compute active devotion details
+  const isToday = activeDevotion.id === devotion.id || activeDevotion.dateStr === devotion.dateStr;
+
+  // Format date display for currently active devotion
+  let activeDateText = lang === 'zh' ? formattedDateZh : formattedDateEn;
+  if (!isToday && activeDevotion.dateStr) {
+    const parts = activeDevotion.dateStr.split('-');
+    if (parts.length === 3) {
+      const y = parseInt(parts[0], 10);
+      const m = parseInt(parts[1], 10);
+      const d = parseInt(parts[2], 10);
+      activeDateText = lang === 'zh' ? `${y}年${m}月${d}日` : `${m}/${d}/${y}`;
+    }
+  }
+
+  const title = lang === 'zh' ? (activeDevotion.titleZh || '今日靈修') : (activeDevotion.titleEn || 'Daily Devotion');
+  const verse = lang === 'zh' ? activeDevotion.verseZh : activeDevotion.verseEn;
+  const reference = lang === 'zh' ? activeDevotion.referenceZh : activeDevotion.referenceEn;
+  const reading = lang === 'zh' ? (activeDevotion.passageReadingZh || activeDevotion.referenceZh) : (activeDevotion.passageReadingEn || activeDevotion.referenceEn);
+  const author = lang === 'zh' ? (activeDevotion.authorZh || '加南靈修同工') : (activeDevotion.authorEn || 'Canaan Devotional Team');
+  const reflection = lang === 'zh' ? activeDevotion.reflectionZh : activeDevotion.reflectionEn;
+  const prayer = lang === 'zh' ? activeDevotion.prayerZh : activeDevotion.prayerEn;
+  const thought = lang === 'zh' ? activeDevotion.thoughtZh : activeDevotion.thoughtEn;
+  const content = lang === 'zh' ? activeDevotion.contentZh : activeDevotion.contentEn;
 
   return (
     <div
@@ -74,22 +227,34 @@ export const DailyDevotionModal: React.FC<DailyDevotionModalProps> = ({
           <div className="absolute -top-12 -right-12 w-40 h-40 bg-amber-400/15 rounded-full blur-2xl pointer-events-none" />
 
           <div className="flex items-start justify-between gap-4 relative z-10">
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 flex-1 min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-500/25 border border-amber-400/40 text-amber-200 tracking-wide">
                   <Sun className="w-3.5 h-3.5 text-amber-300" />
-                  <span>{lang === 'zh' ? '靈命日糧 • 今日靈修' : 'Our Daily Bread • Devotional'}</span>
+                  <span>{lang === 'zh' ? '今日經文靈修' : 'Daily Scripture Devotion'}</span>
                 </span>
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/25 border border-emerald-400/30 text-emerald-200">
-                  <Calendar className="w-3 h-3 text-emerald-300" />
-                  <span>{dateText}</span>
-                  <span className="text-[10px] bg-emerald-400/30 px-1.5 py-0.2 rounded font-bold ml-1">
-                    {lang === 'zh' ? '今天' : 'Today'}
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/25 border border-emerald-400/30 text-emerald-200">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-300 animate-pulse" />
+                  <span>{lang === 'zh' ? '每日自動更新' : 'Daily Auto-Update'}</span>
+                </span>
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-stone-900/40 border border-stone-500/30 text-amber-200">
+                  <Calendar className="w-3 h-3 text-amber-300" />
+                  <span>{activeDateText}</span>
+                  {isToday && (
+                    <span className="text-[10px] bg-emerald-400/40 text-emerald-200 px-1.5 py-0.2 rounded font-bold ml-1">
+                      {lang === 'zh' ? '今天' : 'Today'}
+                    </span>
+                  )}
+                </span>
+                {isLoadingDate && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-amber-400/20 text-amber-200 animate-pulse">
+                    <RefreshCw className="w-3 h-3 animate-spin" />
+                    <span>{lang === 'zh' ? '載入更新中...' : 'Syncing...'}</span>
                   </span>
-                </span>
+                )}
               </div>
 
-              <h2 className="text-2xl sm:text-3xl font-serif font-bold text-amber-50 tracking-tight pt-1">
+              <h2 className="text-2xl sm:text-3xl font-serif font-bold text-amber-50 tracking-tight pt-1 truncate">
                 {title}
               </h2>
 
@@ -107,7 +272,7 @@ export const DailyDevotionModal: React.FC<DailyDevotionModalProps> = ({
               </div>
             </div>
 
-            {/* Close & Font scaler buttons */}
+            {/* Action Buttons: Font scaler / Close */}
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
@@ -129,6 +294,175 @@ export const DailyDevotionModal: React.FC<DailyDevotionModalProps> = ({
                 <X className="w-5 h-5" />
               </button>
             </div>
+          </div>
+        </div>
+
+        {/* Devotion Search & Navigation Tool Bar */}
+        <div className="bg-amber-50/90 border-b border-amber-200/90 px-4 py-3 shrink-0 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            {/* Prev / Today / Next Controls */}
+            <div className="flex items-center space-x-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handlePrev}
+                disabled={currentIndex <= 0}
+                className={`p-1.5 rounded-lg border text-xs font-bold flex items-center gap-1 transition cursor-pointer ${
+                  currentIndex <= 0
+                    ? 'border-stone-200 text-stone-300 cursor-not-allowed'
+                    : 'border-amber-300 bg-white text-amber-900 hover:bg-amber-100/70 shadow-xs'
+                }`}
+                title={lang === 'zh' ? '看前一篇靈修' : 'Previous devotion'}
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{lang === 'zh' ? '前一篇' : 'Prev'}</span>
+              </button>
+
+              {!isToday && (
+                <button
+                  type="button"
+                  onClick={handleResetToToday}
+                  className="px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100 text-xs font-bold flex items-center gap-1 shadow-xs transition cursor-pointer"
+                  title={lang === 'zh' ? '返回今天最新靈修' : 'Return to today'}
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>{lang === 'zh' ? '回到今天最新' : 'Today'}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleNext}
+                disabled={currentIndex < 0 || currentIndex >= DAILY_DEVOTIONS.length - 1}
+                className={`p-1.5 rounded-lg border text-xs font-bold flex items-center gap-1 transition cursor-pointer ${
+                  currentIndex < 0 || currentIndex >= DAILY_DEVOTIONS.length - 1
+                    ? 'border-stone-200 text-stone-300 cursor-not-allowed'
+                    : 'border-amber-300 bg-white text-amber-900 hover:bg-amber-100/70 shadow-xs'
+                }`}
+                title={lang === 'zh' ? '看後一篇靈修' : 'Next devotion'}
+              >
+                <span className="hidden sm:inline">{lang === 'zh' ? '後一篇' : 'Next'}</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+
+              {/* Date Picker Input */}
+              <div className="relative flex items-center">
+                <label className="flex items-center gap-1 px-2.5 py-1.5 bg-white border border-amber-300 rounded-lg text-xs font-medium text-amber-900 hover:bg-amber-50/80 cursor-pointer shadow-xs" title={lang === 'zh' ? '選擇任意日期靈修' : 'Pick a date'}>
+                  <Calendar className="w-3.5 h-3.5 text-amber-700" />
+                  <span className="hidden md:inline">{lang === 'zh' ? '選擇日期：' : 'Date:'}</span>
+                  <input
+                    type="date"
+                    value={dateInputVal}
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        handleSelectDate(e.target.value);
+                      }
+                    }}
+                    className="text-xs bg-transparent border-none text-stone-800 focus:outline-none cursor-pointer font-bold"
+                  />
+                </label>
+              </div>
+            </div>
+
+            {/* Search Box */}
+            <div className="relative flex-1 max-w-xs sm:max-w-sm">
+              <div className="relative flex items-center">
+                <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setShowSearchDropdown(true);
+                  }}
+                  onFocus={() => setShowSearchDropdown(true)}
+                  placeholder={lang === 'zh' ? '搜尋靈修 (如 9/27、經文、主題)...' : 'Search devotionals by date or topic...'}
+                  className="w-full pl-8 pr-7 py-1.5 text-xs bg-white rounded-lg border border-amber-300 focus:outline-none focus:ring-1 focus:ring-amber-500 text-stone-800 placeholder-stone-400 shadow-inner"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setShowSearchDropdown(false);
+                    }}
+                    className="absolute right-2 text-stone-400 hover:text-stone-600 p-0.5 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+
+              {/* Search Results Dropdown */}
+              {showSearchDropdown && searchQuery.trim() && (
+                <div className="absolute top-full left-0 right-0 mt-1 bg-white rounded-xl shadow-2xl border border-amber-300 z-50 max-h-64 overflow-y-auto p-2 space-y-1.5">
+                  <div className="text-[11px] font-bold text-stone-500 px-1.5 pb-1 border-b border-stone-100 flex items-center justify-between">
+                    <span>{lang === 'zh' ? `搜尋「${searchQuery}」結果` : `Results for "${searchQuery}"`}</span>
+                  </div>
+
+                  {filteredDevotions.length > 0 ? (
+                    filteredDevotions.slice(0, 6).map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveDevotion(item);
+                          if (item.dateStr) setDateInputVal(item.dateStr);
+                          setShowSearchDropdown(false);
+                          setSearchQuery('');
+                        }}
+                        className="w-full text-left p-2 rounded-lg hover:bg-amber-50 text-xs transition flex items-center justify-between gap-2 border border-transparent hover:border-amber-200 cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold text-amber-950 truncate">
+                            {lang === 'zh' ? item.titleZh : item.titleEn}
+                          </div>
+                          <div className="text-[11px] text-stone-500 truncate">
+                            {lang === 'zh' ? (item.passageReadingZh || item.referenceZh) : (item.passageReadingEn || item.referenceEn)}
+                          </div>
+                        </div>
+                        {item.dateStr && (
+                          <span className="shrink-0 text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-medium">
+                            {item.dateStr}
+                          </span>
+                        )}
+                      </button>
+                    ))
+                  ) : (
+                    <div className="p-3 text-center space-y-1 text-xs text-stone-600 bg-stone-50 rounded-lg">
+                      <p>{lang === 'zh' ? `本站存檔未找到「${searchQuery}」，請嘗試以日期（如 9/27）或主題關鍵字搜尋。` : `No devotions found for "${searchQuery}". Please try searching by date or keyword.`}</p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Quick Dates Pill Bar */}
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 pt-0.5 scrollbar-none text-[11px]">
+            <span className="text-stone-500 font-bold shrink-0 flex items-center gap-1">
+              <span>{lang === 'zh' ? '快速瀏覽日期：' : 'Quick Dates:'}</span>
+            </span>
+            {quickDateItems.map((item) => {
+              const isActive = activeDevotion.dateStr === item.dateStr;
+              return (
+                <button
+                  key={item.dateStr}
+                  type="button"
+                  onClick={() => handleSelectDate(item.dateStr)}
+                  className={`px-2.5 py-1 rounded-md font-bold whitespace-nowrap transition cursor-pointer shrink-0 flex items-center gap-1 ${
+                    isActive
+                      ? 'bg-amber-700 text-white shadow-xs'
+                      : 'bg-white hover:bg-amber-100 text-stone-700 hover:text-amber-950 border border-amber-200/80'
+                  }`}
+                  title={`${item.dateStr} - ${item.tag}`}
+                >
+                  <span>{lang === 'zh' ? item.labelZh : item.labelEn}</span>
+                  <span className={`text-[10px] font-normal ${isActive ? 'text-amber-200' : 'text-stone-500'}`}>
+                    ({item.tag})
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -240,16 +574,8 @@ export const DailyDevotionModal: React.FC<DailyDevotionModalProps> = ({
         {/* Bottom Footer Actions */}
         <div className="bg-stone-100 p-4 sm:p-5 border-t border-stone-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="flex items-center space-x-2 text-xs sm:text-sm text-stone-600">
-            <span>{lang === 'zh' ? '靈修出處：' : 'Source:'}</span>
-            <a
-              href={odbmUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-amber-800 hover:text-amber-950 font-bold underline underline-offset-2 inline-flex items-center gap-1"
-            >
-              <span>靈命日糧 (www.odbm.org)</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </a>
+            <span className="w-2 h-2 rounded-full bg-amber-600" />
+            <span>{lang === 'zh' ? '加南新生基督教會 • 每日讀經與靈修默想' : 'Canaan Shin Sheng Christian Church • Daily Devotional'}</span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 sm:gap-3">
@@ -270,17 +596,6 @@ export const DailyDevotionModal: React.FC<DailyDevotionModalProps> = ({
                 </>
               )}
             </button>
-
-            <a
-              href={odbmUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-white bg-amber-700 hover:bg-amber-800 transition-colors shadow-md cursor-pointer"
-            >
-              <BookOpen className="w-4 h-4" />
-              <span>{lang === 'zh' ? '到 odbm.org 閱讀' : 'Open odbm.org'}</span>
-              <ExternalLink className="w-3.5 h-3.5 opacity-85" />
-            </a>
           </div>
         </div>
       </div>

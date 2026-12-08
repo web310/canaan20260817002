@@ -1,8 +1,44 @@
 @import "tailwindcss";
 
+@theme {
+  /* Christmas Theme Palette Tokens: Evergreen Pine, Snow Ivory & Holly Ink */
+  --color-slate-50: #faf7f2;
+  --color-slate-100: #eef3ef;
+  --color-slate-200: #dae5de;
+  --color-slate-300: #c3d4ca;
+  --color-slate-400: #93aba0;
+  --color-slate-500: #5c7569;
+  --color-slate-600: #3a594b;
+  --color-slate-700: #214537;
+  --color-slate-800: #123326;
+  --color-slate-900: #0a2319;
+  --color-slate-950: #05140e;
+
+  --color-stone-50: #fdf8f4;
+  --color-stone-100: #f5ece6;
+  --color-stone-200: #e8d5ce;
+  --color-stone-300: #d4b8af;
+  --color-stone-600: #5c3f41;
+  --color-stone-800: #3d1d20;
+  --color-stone-900: #291013;
+
+  --color-amber-50: #fdf8ee;
+  --color-amber-100: #faecd1;
+  --color-amber-200: #f5daa3;
+  --color-amber-300: #efc66e;
+  --color-amber-400: #dfa93f;
+  --color-amber-500: #c88a24;
+  --color-amber-600: #9f232b;
+  --color-amber-700: #871c23;
+  --color-amber-800: #70161c;
+  --color-amber-900: #5a1217;
+  --color-amber-950: #390a0e;
+}
+
 @layer base {
   body {
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    background-color: #faf7f2;
   }
 
   h1, h2, h3, h4, .font-serif-header {
@@ -10,7 +46,7 @@
   }
 }
 
-/* Custom smooth scrolling and scrollbar styling */
+/* Custom smooth scrolling and Christmas scrollbar styling */
 html {
   scroll-behavior: smooth;
 }
@@ -19,12 +55,43 @@ html {
   width: 8px;
 }
 ::-webkit-scrollbar-track {
-  background: #f1f5f9;
+  background: #f5f0e8;
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: #8f353b;
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: #144532;
+}
+
+@keyframes xmasSnowFall {
+  0% {
+    transform: translate3d(0, -10vh, 0);
+  }
+  50% {
+    transform: translate3d(var(--xmas-drift, 16px), 50vh, 0);
+  }
+  100% {
+    transform: translate3d(calc(var(--xmas-drift, 16px) * -0.4), 108vh, 0);
+  }
+}
+
+.xmas-snowflake {
+  position: absolute;
+  top: -12px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.95) 0%, rgba(255, 248, 235, 0.45) 65%, transparent 100%);
+  box-shadow: 0 0 8px rgba(255, 250, 235, 0.45);
+  will-change: transform;
+  animation-name: xmasSnowFall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xmas-snowflake {
+    animation: none;
+    display: none;
+  }
 }

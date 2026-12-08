@@ -3,6 +3,7 @@ import { Language } from '../types';
 import { CHURCH_INFO } from '../data/churchData';
 import { ChurchLogo } from './ChurchLogo';
 import { MapPin, Phone, Mail, Clock, Heart, ShieldCheck, ArrowUp, Youtube } from 'lucide-react';
+import xmasGarlandBgUrl from '../assets/images/christmas_festive_garland_bg_1796665790569.jpg';
 
 interface FooterProps {
   lang: Language;
@@ -16,8 +17,17 @@ export const Footer: React.FC<FooterProps> = ({ lang, onOpenGiving, onOpenAI }) 
   };
 
   return (
-    <footer className="bg-slate-950 text-slate-300 border-t border-slate-800">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 space-y-12">
+    <footer className="relative overflow-hidden bg-[#05140e] text-slate-300 border-t border-emerald-800/50">
+      <div aria-hidden="true" className="absolute inset-0 z-0 pointer-events-none">
+        <img
+          src={xmasGarlandBgUrl}
+          alt=""
+          referrerPolicy="no-referrer"
+          className="w-full h-full object-cover object-bottom opacity-25"
+        />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#04100b] via-[#05140e]/85 to-[#061811]/95" />
+      </div>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 space-y-12 relative z-10">
         
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-10">
           
@@ -93,7 +103,9 @@ export const Footer: React.FC<FooterProps> = ({ lang, onOpenGiving, onOpenAI }) 
               </li>
               <li className="flex items-center space-x-2">
                 <Phone className="w-4 h-4 text-amber-400 shrink-0" />
-                <span>{CHURCH_INFO.phone1} / {CHURCH_INFO.phone2}</span>
+                <a href={`tel:${CHURCH_INFO.phone1}`} className="hover:text-amber-300 transition-colors">
+                  {CHURCH_INFO.phone1}
+                </a>
               </li>
               <li className="flex items-center space-x-2">
                 <Mail className="w-4 h-4 text-amber-400 shrink-0" />

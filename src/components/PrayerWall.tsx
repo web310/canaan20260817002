@@ -12,6 +12,7 @@ import { translateAuthorToEn, translatePrayerTitleToEn, translatePrayerContentTo
 import { sendPrayerEmailJS } from '../lib/emailService';
 import { AdminPrayerManagementModal } from './AdminPrayerManagementModal';
 import { PrayerGitHubSyncModal } from './PrayerGitHubSyncModal';
+import xmasGarlandBgUrl from '../assets/images/christmas_festive_garland_bg_1796665790569.jpg';
 
 // Helpers to track permanently deleted prayers so they are never resurrected
 const getDeletedPrayerKeys = (): Set<string> => {
@@ -350,7 +351,16 @@ export const PrayerWall: React.FC<PrayerProps> = ({
   const filteredPrayers = prayers.filter(p => filterCategory === 'all' || p.category === filterCategory);
 
   return (
-    <section id="prayer" className="py-20 bg-slate-900 text-white relative">
+    <section id="prayer" className="py-20 bg-[#05140e] text-white relative overflow-hidden">
+      <div className="absolute inset-0 pointer-events-none select-none overflow-hidden">
+        <img
+          src={xmasGarlandBgUrl}
+          alt=""
+          aria-hidden="true"
+          className="w-full h-full object-cover opacity-25"
+        />
+        <div className="absolute inset-0 bg-gradient-to-b from-[#05140e]/90 via-[#081c14]/75 to-[#05140e]/95" />
+      </div>
       {/* Toast Notification */}
       {toastMsg && (
         <div className="fixed bottom-6 right-6 z-50 bg-amber-600 text-white px-5 py-3 rounded-2xl shadow-2xl flex items-center space-x-2 text-sm font-semibold border border-amber-400/40 animate-bounce">
@@ -359,7 +369,7 @@ export const PrayerWall: React.FC<PrayerProps> = ({
         </div>
       )}
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8 relative z-10">
         
         {/* Admin Quick Action Banner on Prayer Wall */}
         {isAdmin && (

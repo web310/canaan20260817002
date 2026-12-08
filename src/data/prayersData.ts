@@ -3,11 +3,11 @@ import { PrayerRequest } from '../types';
 // ============================================================================
 // CANAAN SHIN SHENG CHRISTIAN CHURCH - PRAYER WALL MASTER DATA
 // Auto-generated & Synced for GitHub Repository & Cloudflare Pages Deployment
-// Updated at: 2026-12-07T17:38:54.366Z
+// Updated at: 2026-11-23T23:42:58.816Z
 // Total Active Prayers: 5
 // ============================================================================
 
-export const PRAYERS_DATA_VERSION = "version-2026-12-07-mxdk163h";
+export const PRAYERS_DATA_VERSION = "version-2026-11-23-mwtwvg1s";
 
 export const INITIAL_PRAYERS: PrayerRequest[] = [
   {
