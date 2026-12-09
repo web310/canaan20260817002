@@ -127,6 +127,18 @@ export const SermonGitHubSyncModal: React.FC<SermonGitHubSyncModalProps> = ({
       .then(cfg => {
         if (!cfg) return;
         setHasServerToken(Boolean(cfg.hasServerToken));
+        if (cfg.hasServerToken && cfg.updatedAt) {
+          try {
+            const lastServerTs = localStorage.getItem('canaan_github_server_token_ts');
+            if (lastServerTs !== cfg.updatedAt) {
+              localStorage.removeItem('canaan_github_pat');
+              localStorage.removeItem('canaan_github_sermons_pat');
+              localStorage.removeItem('canaan_github_prayers_pat');
+              localStorage.setItem('canaan_github_server_token_ts', cfg.updatedAt);
+              setGithubToken('');
+            }
+          } catch {}
+        }
         const savedOwner = localStorage.getItem('canaan_github_sermons_owner');
         const savedRepo = localStorage.getItem('canaan_github_sermons_repo');
         if (cfg.owner && (!savedOwner || savedOwner === 'canaannewlife')) {
@@ -247,7 +259,15 @@ export const RECENT_SERMONS: Sermon[] = SERMON_CONTENT_LIST;
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ token, owner, repo, branch: targetBranch })
-            }).then(() => setHasServerToken(true)).catch(() => {});
+            })
+              .then(r => (r.ok ? r.json() : null))
+              .then(saved => {
+                setHasServerToken(true);
+                if (saved?.updatedAt) {
+                  try { localStorage.setItem('canaan_github_server_token_ts', saved.updatedAt); } catch {}
+                }
+              })
+              .catch(() => {});
           }
           setPushSuccessResult({
             commitSha: resData.commitSha || 'latest',
