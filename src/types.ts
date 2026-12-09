@@ -40,6 +40,18 @@ export interface Ministry {
 
 export type EventCategory = 'worship' | 'prayer' | 'fellowship' | 'education' | 'devotion' | 'special';
 
+export interface EventGalleryImage {
+  url: string;
+  captionZh?: string;
+  captionEn?: string;
+}
+
+export interface EventMapLink {
+  labelZh: string;
+  labelEn: string;
+  url: string;
+}
+
 export interface ChurchEvent {
   id: string;
   category: EventCategory;
@@ -61,6 +73,8 @@ export interface ChurchEvent {
   imageUrl?: string;
   imageCaptionZh?: string;
   imageCaptionEn?: string;
+  galleryImages?: EventGalleryImage[];
+  mapLinks?: EventMapLink[];
   isCustom?: boolean;
   order?: number;
   // Computed display fields

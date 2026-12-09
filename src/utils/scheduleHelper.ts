@@ -1,4 +1,4 @@
-import { ChurchEvent, EventCategory } from '../types';
+import { ChurchEvent, EventCategory, EventGalleryImage, EventMapLink } from '../types';
 import { INITIAL_DEFAULT_EVENTS } from '../data/eventsData';
 
 export interface ComputedChurchEvent {
@@ -24,14 +24,89 @@ export interface ComputedChurchEvent {
   imageUrl?: string;
   imageCaptionZh?: string;
   imageCaptionEn?: string;
+  galleryImages?: EventGalleryImage[];
+  mapLinks?: EventMapLink[];
   isToday?: boolean;
   daysUntil: number;
   order?: number;
 }
 
 /**
- * Returns formatted date strings
+ * Returns YYYY-MM-DD in America/Los_Angeles (California church local timezone)
  */
+export function getLosAngelesDateStr(now: Date = new Date()): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Los_Angeles',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(now);
+  } catch {
+    return toISODate(now);
+  }
+}
+
+/**
+ * Returns a Date instance whose local Y/M/D/H/M/S reflect America/Los_Angeles wall clock
+ */
+export function getLosAngelesNow(now: Date = new Date()): Date {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Los_Angeles',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).formatToParts(now);
+
+    const get = (type: string) => parseInt(parts.find(p => p.type === type)?.value || '0', 10);
+    const hour = get('hour') === 24 ? 0 : get('hour');
+    return new Date(get('year'), get('month') - 1, get('day'), hour, get('minute'), get('second'), 0);
+  } catch {
+    return now;
+  }
+}
+
+/**
+ * Milliseconds remaining until next 00:00:02 America/Los_Angeles midnight
+ */
+export function getMsUntilNextLAMidnight(now: Date = new Date()): number {
+  const laNow = getLosAngelesNow(now);
+  const nextMidnight = new Date(laNow);
+  nextMidnight.setDate(laNow.getDate() + 1);
+  nextMidnight.setHours(0, 0, 2, 0);
+  const diff = nextMidnight.getTime() - laNow.getTime();
+  return Math.max(1000, diff);
+}
+
+/**
+ * Checks whether a non-recurring event has already passed its scheduled date (date < today in LA).
+ * Events happening today (date === todayLA) remain active all day and expire at next 00:00.
+ */
+export function isEventExpired(evt: ChurchEvent, now: Date = new Date()): boolean {
+  if (!evt) return false;
+  if (evt.recurrenceType === 'weekly' || evt.recurrenceType === 'biweekly_month') {
+    return false;
+  }
+  if (!evt.date || !/^\d{4}-\d{2}-\d{2}$/.test(evt.date)) {
+    return false;
+  }
+  const todayLA = getLosAngelesDateStr(now);
+  return evt.date < todayLA;
+}
+
+/**
+ * Filters out expired specific-date events once 00:00 of the following day has passed
+ */
+export function pruneExpiredEvents(events: ChurchEvent[], now: Date = new Date()): ChurchEvent[] {
+  if (!Array.isArray(events)) return [];
+  return events.filter(evt => !isEventExpired(evt, now));
+}
+
 function formatDate(d: Date, lang: 'zh' | 'en'): string {
   const month = d.getMonth() + 1;
   const day = d.getDate();
@@ -432,15 +507,14 @@ export function computeSingleEvent(evt: ChurchEvent, now: Date = new Date()): Co
 }
 
 /**
- * Returns computed church events from any custom/saved list, sorted by nearest upcoming date
+ * Returns computed church events from any custom/saved list, automatically pruning expired past-day events and sorting by nearest upcoming date
  */
 export function computeAllChurchEvents(events: ChurchEvent[], now: Date = new Date()): ComputedChurchEvent[] {
-  if (!events || events.length === 0) {
-    events = INITIAL_DEFAULT_EVENTS;
-  }
-  const list = events.map(e => computeSingleEvent(e, now));
+  const laNow = getLosAngelesNow(now);
+  const sourceList = (!events || events.length === 0) ? INITIAL_DEFAULT_EVENTS : events;
+  const activeEvents = pruneExpiredEvents(sourceList, now);
+  const list = activeEvents.map(e => computeSingleEvent(e, laNow));
   return list.sort((a, b) => {
-    // Sort upcoming first (0 or positive daysUntil), then nearest days
     const scoreA = a.daysUntil < 0 ? 1000 + Math.abs(a.daysUntil) : a.daysUntil;
     const scoreB = b.daysUntil < 0 ? 1000 + Math.abs(b.daysUntil) : b.daysUntil;
     if (scoreA !== scoreB) return scoreA - scoreB;

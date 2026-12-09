@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { ComputedChurchEvent } from '../utils/scheduleHelper';
 import { Language } from '../types';
 import { RobertRyanHikingMapGuide } from './RobertRyanHikingMapGuide';
@@ -17,7 +17,10 @@ import {
   Share2,
   Map,
   ZoomIn,
-  Maximize2
+  Maximize2,
+  ChevronLeft,
+  ChevronRight,
+  Images
 } from 'lucide-react';
 
 interface EventDetailModalProps {
@@ -39,7 +42,8 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
 }) => {
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedPhone, setCopiedPhone] = useState<string | null>(null);
-  const [isImageZoomed, setIsImageZoomed] = useState(false);
+  const [zoomIndex, setZoomIndex] = useState<number | null>(null);
+  const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
   const [customHikingMap, setCustomHikingMap] = useState<string | null>(() => {
     try {
       return localStorage.getItem('canaan_custom_hiking_map') || null;
@@ -47,6 +51,72 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
       return null;
     }
   });
+
+  // Check if event is specifically the Robert Ryan Park event
+  const isRyanParkEvent = Boolean(
+    event && (
+      event.id === 'event-1788806584933' ||
+      (event.titleZh && event.titleZh.includes('Robert Ryan')) ||
+      (event.locationZh && event.locationZh.includes('Robert Ryan'))
+    )
+  );
+
+  const mapImage = event
+    ? ((isRyanParkEvent && customHikingMap)
+        ? customHikingMap
+        : (event.imageUrl || (isRyanParkEvent ? '/images/ryan_park_hiking_map.jpg' : null)))
+    : null;
+
+  const mapCaption = event
+    ? ((lang === 'zh' ? event.imageCaptionZh : event.imageCaptionEn) ||
+        (isRyanParkEvent
+          ? (lang === 'zh'
+              ? 'Robert Ryan Park 健行路線地圖：集合/午餐野餐區、洗手間與東南峽灣觀景點'
+              : 'Robert Ryan Park Trail Route Map: Meeting/Lunch Picnic Area, Restrooms & Scenic Overlook')
+          : ''))
+    : '';
+
+  const lightboxPhotos = useMemo(() => {
+    if (!event) return [];
+    const items: Array<{ url: string; captionZh?: string; captionEn?: string }> = [];
+    const seen = new Set<string>();
+    if (mapImage) {
+      seen.add(mapImage);
+      items.push({
+        url: mapImage,
+        captionZh: event.imageCaptionZh || mapCaption,
+        captionEn: event.imageCaptionEn || mapCaption
+      });
+    }
+    if (Array.isArray(event.galleryImages)) {
+      for (const img of event.galleryImages) {
+        if (img?.url && !seen.has(img.url)) {
+          seen.add(img.url);
+          items.push(img);
+        }
+      }
+    }
+    return items;
+  }, [event, mapImage, mapCaption]);
+
+  useEffect(() => {
+    setZoomIndex(null);
+  }, [event?.id, isOpen]);
+
+  useEffect(() => {
+    if (zoomIndex === null || lightboxPhotos.length === 0) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setZoomIndex(null);
+      } else if (e.key === 'ArrowRight') {
+        setZoomIndex(prev => (prev === null ? null : (prev + 1) % lightboxPhotos.length));
+      } else if (e.key === 'ArrowLeft') {
+        setZoomIndex(prev => (prev === null ? null : (prev - 1 + lightboxPhotos.length) % lightboxPhotos.length));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [zoomIndex, lightboxPhotos.length]);
 
   if (!isOpen || !event) return null;
 
@@ -59,29 +129,14 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
 
   // Helper to detect Google Maps URLs in text or location
   const extractMapUrl = (text: string): string | null => {
-    const match = text.match(/https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|www\.google\.com\/maps)[^\s)]+/);
+    const match = text.match(/https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|www\.google\.com\/maps|share\.google)[^\s)]+/);
     return match ? match[0] : null;
   };
 
-  const detectedMapUrl = extractMapUrl(desc) || (location.includes('http') ? extractMapUrl(location) : null);
-
-  // Check if event is specifically the Robert Ryan Park event
-  const isRyanParkEvent =
-    event.id === 'event-1788806584933' ||
-    (event.titleZh && event.titleZh.includes('Robert Ryan')) ||
-    (event.locationZh && event.locationZh.includes('Robert Ryan'));
-
-  const mapImage = (isRyanParkEvent && customHikingMap) 
-    ? customHikingMap 
-    : (event.imageUrl || (isRyanParkEvent ? '/images/ryan_park_hiking_map.jpg' : null));
-
-  const mapCaption =
-    (lang === 'zh' ? event.imageCaptionZh : event.imageCaptionEn) ||
-    (isRyanParkEvent
-      ? (lang === 'zh'
-          ? 'Robert Ryan Park 健行路線地圖：集合/午餐野餐區、洗手間與東南峽灣觀景點'
-          : 'Robert Ryan Park Trail Route Map: Meeting/Lunch Picnic Area, Restrooms & Scenic Overlook')
-      : '');
+  const detectedMapUrl =
+    (event.mapLinks && event.mapLinks[0]?.url) ||
+    extractMapUrl(desc) ||
+    (location.includes('http') ? extractMapUrl(location) : null);
 
   // Helper to copy phone or contact
   const handleCopyPhone = (phoneNum: string) => {
@@ -113,17 +168,20 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
 
     return parts.map((part, index) => {
       if (part.match(urlRegex)) {
-        const isGoogleMap = part.includes('maps.app.goo.gl') || part.includes('google.com/maps');
+        const isGoogleMap =
+          part.includes('maps.app.goo.gl') ||
+          part.includes('google.com/maps') ||
+          part.includes('share.google');
         return (
           <a
             key={index}
             href={part}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 text-amber-700 hover:text-amber-900 font-bold underline underline-offset-2 px-1 py-0.5 rounded bg-amber-50 hover:bg-amber-100 transition-colors my-0.5"
+            className="inline-flex items-center gap-1.5 text-amber-700 hover:text-amber-900 font-bold underline underline-offset-2 px-1.5 py-0.5 rounded bg-amber-50 hover:bg-amber-100 transition-colors my-0.5 break-all"
           >
             {isGoogleMap ? <Navigation className="w-4 h-4 text-amber-600 inline shrink-0" /> : <ExternalLink className="w-4 h-4 text-amber-600 inline shrink-0" />}
-            <span>{isGoogleMap ? (lang === 'zh' ? '📍 開啟 Google 地圖定位導航' : '📍 Open Google Maps') : part}</span>
+            <span>{isGoogleMap ? (lang === 'zh' ? '開啟 Google 地圖導航' : 'Open Google Maps') : part}</span>
           </a>
         );
       }
@@ -264,14 +322,14 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
 
             {/* Location Box */}
             {location ? (
-              <div className="sm:col-span-2 bg-stone-50 border border-stone-200 rounded-2xl p-4 space-y-2">
-                <div className="flex items-center justify-between">
+              <div className="sm:col-span-2 bg-stone-50 border border-stone-200 rounded-2xl p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center space-x-2 text-stone-700 text-xs sm:text-sm font-bold uppercase tracking-wider">
                     <MapPin className="w-4 h-4 text-amber-700 shrink-0" />
                     <span>{lang === 'zh' ? '活動地點 / 集合處' : 'Location / Meeting Point'}</span>
                   </div>
 
-                  {detectedMapUrl && (
+                  {!event.mapLinks?.length && detectedMapUrl && (
                     <a
                       href={detectedMapUrl}
                       target="_blank"
@@ -287,6 +345,24 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
                 <div className="text-base sm:text-lg font-medium text-stone-800">
                   {location}
                 </div>
+
+                {event.mapLinks && event.mapLinks.length > 0 && (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {event.mapLinks.map((mLink, idx) => (
+                      <a
+                        key={idx}
+                        href={mLink.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-900 hover:text-amber-950 bg-amber-100/80 hover:bg-amber-200/80 px-3 py-1.5 rounded-xl transition-colors border border-amber-300/70"
+                      >
+                        <Navigation className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                        <span>{lang === 'zh' ? mLink.labelZh : mLink.labelEn}</span>
+                        <ExternalLink className="w-3 h-3 opacity-70 shrink-0" />
+                      </a>
+                    ))}
+                  </div>
+                )}
               </div>
             ) : null}
 
@@ -320,25 +396,31 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
           {isRyanParkEvent ? (
             <RobertRyanHikingMapGuide
               lang={lang}
-              onOpenZoomModal={() => setIsImageZoomed(true)}
+              onOpenZoomModal={() => setZoomIndex(0)}
               onMapImageChange={(newUrl) => setCustomHikingMap(newUrl)}
             />
-          ) : mapImage ? (
-            <div className="space-y-3.5 bg-amber-50/60 rounded-2xl p-4 sm:p-5 border border-amber-200/90 shadow-xs">
+          ) : (mapImage || lightboxPhotos.length > 0) ? (
+            <div className="space-y-4 bg-amber-50/60 rounded-2xl p-4 sm:p-5 border border-amber-200/90 shadow-xs">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200/80 pb-3">
                 <div className="flex items-center space-x-2 text-amber-950 font-bold text-base sm:text-lg">
                   <Map className="w-5 h-5 text-amber-700" />
-                  <span>{lang === 'zh' ? '活動地標與路線導覽' : 'Event Map & Landmarks'}</span>
+                  <span>
+                    {lightboxPhotos.length > 1
+                      ? (lang === 'zh' ? `路線導覽圖與活動實景 (${lightboxPhotos.length} 張)` : `Route Map & Trail Photos (${lightboxPhotos.length})`)
+                      : (lang === 'zh' ? '活動地標與路線導覽' : 'Event Map & Landmarks')}
+                  </span>
                 </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setIsImageZoomed(true)}
-                    className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-amber-900 hover:text-amber-950 bg-amber-200/70 hover:bg-amber-200 px-3 py-1.5 rounded-xl transition-colors cursor-pointer border border-amber-300"
-                  >
-                    <ZoomIn className="w-4 h-4 text-amber-800" />
-                    <span>{lang === 'zh' ? '點擊放大全圖' : 'Enlarge Map'}</span>
-                  </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {lightboxPhotos.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setZoomIndex(0)}
+                      className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-amber-900 hover:text-amber-950 bg-amber-200/70 hover:bg-amber-200 px-3 py-1.5 rounded-xl transition-colors cursor-pointer border border-amber-300"
+                    >
+                      <ZoomIn className="w-4 h-4 text-amber-800" />
+                      <span>{lang === 'zh' ? '點擊放大全圖' : 'Enlarge Map'}</span>
+                    </button>
+                  )}
                   {detectedMapUrl && (
                     <a
                       href={detectedMapUrl}
@@ -353,33 +435,94 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
                 </div>
               </div>
 
-              {/* Map Preview Image with Hover Effect */}
-              <div
-                onClick={() => setIsImageZoomed(true)}
-                className="relative group rounded-2xl overflow-hidden border-2 border-amber-300/80 bg-stone-900 shadow-md cursor-pointer"
-              >
-                <img
-                  src={mapImage}
-                  alt={mapCaption}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-auto max-h-[460px] object-cover sm:object-contain bg-stone-950 transition-transform duration-300 group-hover:scale-[1.015]"
-                />
-                <div className="absolute inset-0 bg-stone-900/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                  <div className="bg-stone-900/90 backdrop-blur-xs text-white text-xs sm:text-sm font-bold px-4 py-2.5 rounded-xl flex items-center gap-2 shadow-xl border border-white/20">
-                    <Maximize2 className="w-4 h-4 text-amber-300" />
-                    <span>{lang === 'zh' ? '點擊檢視高解析全圖與路線' : 'Click for Fullscreen View'}</span>
+              {/* Primary Map Preview Image */}
+              {mapImage && !failedUrls[mapImage] && (
+                <div
+                  onClick={() => setZoomIndex(0)}
+                  className="relative group rounded-2xl overflow-hidden border border-amber-300/80 bg-stone-900 shadow-md cursor-pointer"
+                >
+                  <img
+                    src={mapImage}
+                    alt={mapCaption || title}
+                    referrerPolicy="no-referrer"
+                    onError={() => setFailedUrls(prev => ({ ...prev, [mapImage]: true }))}
+                    className="w-full h-auto max-h-[460px] object-contain bg-stone-950 transition-transform duration-300 group-hover:scale-[1.015]"
+                  />
+                  <div className="absolute inset-0 bg-stone-900/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                    <div className="bg-stone-900/90 backdrop-blur-xs text-white text-xs sm:text-sm font-bold px-4 py-2.5 rounded-xl flex items-center gap-2 shadow-xl border border-white/20">
+                      <Maximize2 className="w-4 h-4 text-amber-300" />
+                      <span>{lang === 'zh' ? '點擊檢視高解析全圖與路線' : 'Click for Fullscreen View'}</span>
+                    </div>
+                  </div>
+                  <div className="absolute bottom-2.5 right-2.5 bg-stone-900/80 backdrop-blur-xs text-stone-200 text-[11px] sm:text-xs font-semibold px-2.5 py-1 rounded-lg border border-white/10 flex items-center gap-1.5 pointer-events-none">
+                    <ZoomIn className="w-3.5 h-3.5 text-amber-400" />
+                    <span>{lang === 'zh' ? '可點擊放大' : 'Click to zoom'}</span>
                   </div>
                 </div>
-                <div className="absolute bottom-2.5 right-2.5 bg-stone-900/80 backdrop-blur-xs text-stone-200 text-[11px] sm:text-xs font-semibold px-2.5 py-1 rounded-lg border border-white/10 flex items-center gap-1.5 pointer-events-none">
-                  <ZoomIn className="w-3.5 h-3.5 text-amber-400" />
-                  <span>{lang === 'zh' ? '可點擊放大' : 'Click to zoom'}</span>
-                </div>
-              </div>
+              )}
 
               {mapCaption && (
                 <p className="text-xs sm:text-sm text-stone-600 text-center font-medium">
                   {mapCaption}
                 </p>
+              )}
+
+              {/* Multi-photo gallery grid */}
+              {lightboxPhotos.length > 1 && (
+                <div className="space-y-2.5 pt-2 border-t border-amber-200/70">
+                  <div className="flex items-center justify-between text-xs font-bold text-amber-950 uppercase tracking-wider">
+                    <span className="flex items-center gap-1.5">
+                      <Images className="w-4 h-4 text-amber-700" />
+                      <span>{lang === 'zh' ? '景點與步道實景相片' : 'Scenic Trail & Landmark Photos'}</span>
+                    </span>
+                    <span className="text-stone-600 tabular-nums">
+                      {lightboxPhotos.length} {lang === 'zh' ? '張' : 'photos'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                    {lightboxPhotos.map((photo, idx) => {
+                      const caption = lang === 'zh'
+                        ? (photo.captionZh || photo.captionEn || title)
+                        : (photo.captionEn || photo.captionZh || title);
+                      const isFailed = failedUrls[photo.url];
+
+                      return (
+                        <button
+                          key={photo.url}
+                          type="button"
+                          onClick={() => setZoomIndex(idx)}
+                          className="group relative text-left rounded-xl overflow-hidden border border-stone-200 bg-white hover:border-amber-400 transition-all shadow-2xs cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-700"
+                        >
+                          <div className="aspect-[4/3] w-full bg-stone-100 overflow-hidden relative">
+                            {isFailed ? (
+                              <div className="w-full h-full flex flex-col items-center justify-center p-2 text-center bg-gradient-to-br from-stone-100 to-amber-50 text-stone-500">
+                                <Images className="w-5 h-5 text-amber-700 mb-1" />
+                                <span className="text-[11px] font-medium line-clamp-2">{caption}</span>
+                              </div>
+                            ) : (
+                              <img
+                                src={photo.url}
+                                alt={caption}
+                                referrerPolicy="no-referrer"
+                                onError={() => setFailedUrls(prev => ({ ...prev, [photo.url]: true }))}
+                                className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                              />
+                            )}
+                            <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                              <ZoomIn className="w-5 h-5 text-white drop-shadow" />
+                            </div>
+                          </div>
+                          <div className="p-2 bg-white border-t border-stone-100">
+                            <p className="text-[11px] sm:text-xs font-medium text-stone-700 line-clamp-2 leading-snug">
+                              {caption}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               )}
             </div>
           ) : null}
@@ -452,27 +595,36 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
         </div>
       </div>
 
-      {/* Fullscreen Map / Image Lightbox */}
-      {isImageZoomed && mapImage && (
+      {/* Fullscreen Map / Image Lightbox with Gallery Navigation */}
+      {zoomIndex !== null && lightboxPhotos[zoomIndex] && (
         <div
           className="fixed inset-0 z-70 bg-stone-950/95 backdrop-blur-md flex flex-col items-center justify-center p-2 sm:p-4 animate-in fade-in duration-200"
-          onClick={() => setIsImageZoomed(false)}
+          onClick={() => setZoomIndex(null)}
         >
           <div
             className="relative max-w-5xl w-full max-h-[94vh] flex flex-col bg-stone-900 rounded-2xl overflow-hidden border border-stone-700 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between px-4 py-3 bg-stone-900 border-b border-stone-800 text-white">
-              <div className="font-bold text-sm sm:text-base flex items-center gap-2">
-                <span>🗺️</span>
-                <span>{mapCaption || (lang === 'zh' ? '活動路線地圖' : 'Event Route Map')}</span>
+            <div className="flex items-center justify-between gap-2 px-4 py-3 bg-stone-900 border-b border-stone-800 text-white">
+              <div className="font-bold text-sm sm:text-base flex items-center gap-2 min-w-0">
+                <span className="shrink-0">🗺️</span>
+                <span className="truncate">
+                  {lang === 'zh'
+                    ? (lightboxPhotos[zoomIndex].captionZh || lightboxPhotos[zoomIndex].captionEn || '活動照片')
+                    : (lightboxPhotos[zoomIndex].captionEn || lightboxPhotos[zoomIndex].captionZh || 'Event Photo')}
+                </span>
+                {lightboxPhotos.length > 1 && (
+                  <span className="text-xs font-mono text-amber-300 tabular-nums shrink-0 ml-1">
+                    ({zoomIndex + 1} / {lightboxPhotos.length})
+                  </span>
+                )}
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <a
-                  href={mapImage}
+                  href={lightboxPhotos[zoomIndex].url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  download="canaan_hiking_map.jpg"
+                  download
                   className="px-3 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-xs sm:text-sm font-bold text-stone-200 transition-colors inline-flex items-center gap-1.5"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
@@ -480,7 +632,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
                 </a>
                 <button
                   type="button"
-                  onClick={() => setIsImageZoomed(false)}
+                  onClick={() => setZoomIndex(null)}
                   className="p-1.5 rounded-lg text-stone-400 hover:text-white hover:bg-stone-800 transition-colors cursor-pointer"
                   title={lang === 'zh' ? '關閉放大' : 'Close Zoom'}
                 >
@@ -488,13 +640,37 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
                 </button>
               </div>
             </div>
-            <div className="overflow-auto max-h-[85vh] p-2 flex items-center justify-center bg-stone-950">
+            <div className="relative overflow-auto max-h-[85vh] p-2 sm:p-4 flex items-center justify-center bg-stone-950">
+              {lightboxPhotos.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setZoomIndex((zoomIndex - 1 + lightboxPhotos.length) % lightboxPhotos.length)}
+                  className="absolute left-3 z-10 p-2.5 rounded-full bg-stone-900/85 hover:bg-stone-800 text-white border border-white/20 shadow-lg transition-colors cursor-pointer"
+                  title={lang === 'zh' ? '上一張' : 'Previous'}
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+              )}
+
               <img
-                src={mapImage}
-                alt={mapCaption}
+                src={lightboxPhotos[zoomIndex].url}
+                alt={lang === 'zh'
+                  ? (lightboxPhotos[zoomIndex].captionZh || title)
+                  : (lightboxPhotos[zoomIndex].captionEn || title)}
                 referrerPolicy="no-referrer"
-                className="max-w-full max-h-[82vh] object-contain rounded-lg shadow-lg"
+                className="max-w-full max-h-[80vh] object-contain rounded-lg shadow-lg"
               />
+
+              {lightboxPhotos.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setZoomIndex((zoomIndex + 1) % lightboxPhotos.length)}
+                  className="absolute right-3 z-10 p-2.5 rounded-full bg-stone-900/85 hover:bg-stone-800 text-white border border-white/20 shadow-lg transition-colors cursor-pointer"
+                  title={lang === 'zh' ? '下一張' : 'Next'}
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+              )}
             </div>
           </div>
         </div>
