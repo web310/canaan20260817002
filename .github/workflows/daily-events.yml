@@ -1,0 +1,39 @@
+name: Daily Events Schedule Auto-Update
+
+on:
+  schedule:
+    # Runs at 07:00 UTC (00:00 PDT) and 08:00 UTC (00:00 PST) California local midnight
+    - cron: '0 7 * * *'
+    - cron: '0 8 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-daily-events:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Prune expired events and refresh daily schedule (00:00 America/Los_Angeles)
+        run: node scripts/update-daily-events.mjs
+
+      - name: Commit and push updated events schedule to GitHub
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/data/eventsData.ts public/canaan_master_data.json public/daily-events.json
+          if ! git diff --cached --quiet; then
+            TODAY_LA=$(TZ=America/Los_Angeles date +%Y-%m-%d)
+            git commit -m "chore(events): daily 00:00 schedule update & prune expired events (${TODAY_LA})"
+            git push
+          else
+            echo "Events schedule for today is already up to date."
+          fi
