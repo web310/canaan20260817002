@@ -26,6 +26,31 @@ export interface DailyDevotion {
 
 export const DAILY_DEVOTIONS: DailyDevotion[] = [
   {
+    "id": 79072,
+    "dateStr": "2026-12-10",
+    "titleZh": "真光照在黑暗裡",
+    "titleEn": "The True Light Shines in the Darkness",
+    "authorZh": "靈修同工",
+    "authorEn": "Church Devotional Team",
+    "passageReadingZh": "約翰福音 1:1-14",
+    "passageReadingEn": "John 1:1-14",
+    "verseZh": "光照在黑暗裡，黑暗卻不接受光。那光是真光，照亮一切生在世上的人。",
+    "verseEn": "The light shines in the darkness, and the darkness has not overcome it. The true light that gives light to everyone was coming into the world.",
+    "referenceZh": "約翰福音 1 章 5、9 節",
+    "referenceEn": "John 1:5, 9",
+    "reflectionZh": "在生命或環境感到幽暗不明朗的時刻，主耶穌這道「真光」曾如何照亮你的心？今天你可以透過什麼實際行動，把基督的光與溫暖帶給身邊需要盼望的人？",
+    "reflectionEn": "In seasons when life feels shadowed or uncertain, how has Jesus the True Light guided your heart? How can you reflect His warmth and hope to someone near you today?",
+    "prayerZh": "親愛的主耶穌，感謝祢親自道成肉身來到世間，成為照亮我們生命的光。驅散我心中一切的不安與灰暗，使我在祢的光中行得穩妥、活出平安與愛。奉主聖名禱告，阿們！",
+    "prayerEn": "Dear Lord Jesus, thank You for stepping into our world as the Word made flesh and the Light of life. Dispel every shadow of fear in my heart and guide my steps in Your peace and love. Amen.",
+    "thoughtZh": "再深的黑夜也無法吞滅一絲燭光；基督的真光一旦照進心房，盼望便永不止息。",
+    "thoughtEn": "Darkness can never extinguish the Light of Christ; wherever His grace enters, hope endures forever.",
+    "contentZh": "冬日夜晚最令人嚮往的，往往是窗內透出的柔和燭光。使徒約翰在福音書的開端，沒有先描述伯利恆的馬槽，而是直接帶領我們仰望永恆的真理：「光照在黑暗裡，黑暗卻不接受（勝不過）光。」\n\n這世上充滿了變動、焦慮與未知的陰影，我們的心也常在忙碌與重擔中感到疲乏。然而，救主降生的好消息正是：上帝沒有遠遠站在天上旁觀我們的掙扎，而是親自道成肉身，住在我們中間，充充滿滿地有恩典、有真理。\n\n無論你今天正經歷什麼樣的挑戰，請記得那道真光正在你裡面照耀。當我們轉向祂，黑暗就失去轄制的權勢；願我們今天也成為主的器皿，將這份溫暖的真光分享給家人與鄰舍！",
+    "contentEn": "On the longest winter nights, nothing comforts the soul like a warm glow shining from within a home. At the opening of his Gospel, John lifts our eyes straight to the eternal truth: \"The light shines in the darkness, and the darkness has not overcome it.\"\n\nOur daily lives can carry seasons of stress, uncertainty, and quiet weariness. Yet the good news of Christ is that God did not remain distant from our struggles. He made His dwelling among us, full of grace and truth.\n\nWhatever weighs upon you today, turn your heart toward the True Light. Darkness loses its hold where Christ reigns, and His presence equips us to shine with gentle kindness toward everyone we meet.",
+    "sourceNameZh": "每日經文靈修",
+    "sourceNameEn": "Daily Devotional",
+    "sourceUrl": "#"
+  },
+  {
     "id": 79050,
     "dateStr": "2026-12-09",
     "titleZh": "尋求祂的國",
