@@ -26,6 +26,31 @@ export interface DailyDevotion {
 
 export const DAILY_DEVOTIONS: DailyDevotion[] = [
   {
+    "id": 79073,
+    "dateStr": "2026-12-11",
+    "titleZh": "在幽谷中的大牧者",
+    "titleEn": "The Good Shepherd in Every Valley",
+    "authorZh": "靈修同工",
+    "authorEn": "Church Devotional Team",
+    "passageReadingZh": "詩篇 23:1-6",
+    "passageReadingEn": "Psalm 23:1-6",
+    "verseZh": "我雖然行過死蔭的幽谷，也不怕遭害，因為你與我同在；你的杖，你的竿，都安慰我。",
+    "verseEn": "Even though I walk through the darkest valley, I will fear no evil, for you are with me; your rod and your staff, they comfort me.",
+    "referenceZh": "詩篇 23 篇 4 節",
+    "referenceEn": "Psalm 23:4",
+    "reflectionZh": "回想過去的一年，有沒有哪些時刻你特別感受到主的「杖與竿」在保護與引導你？今天有哪一件掛慮需要學習交託給好牧人？",
+    "reflectionEn": "Looking back over recent months, when did you sense the Shepherd’s rod and staff guiding and protecting you? What concern can you place into His care today?",
+    "prayerZh": "親愛的主耶穌，祢是我生命的大牧者，我的好處不在祢以外。求祢今天領我到可安歇的水邊，甦醒我的靈魂，並引導我走義路，使我一生一世住在祢恩惠的殿中。阿們！",
+    "prayerEn": "Dear Lord Jesus, You are my Good Shepherd and I lack nothing in You. Refresh my weary soul beside still waters today and lead me in paths of righteousness for Your name’s sake. Amen.",
+    "thoughtZh": "使羊群安穩入睡的不是沒有野狼的環境，而是牧羊人始終清醒看顧的眼神。",
+    "thoughtEn": "What gives the flock peace is not the absence of danger, but the watchful presence of a faithful Shepherd.",
+    "contentZh": "大衛寫下《詩篇》第23篇時，他深知牧羊生活的一切艱辛與溫情。羊群在曠野中很容易驚慌失措，唯有聽見熟悉牧者的聲音，看見牧者手中的杖與竿，才能安然躺臥在青草地上。\n\n有趣的是，詩篇前半段大衛用「祂」來描述上帝（「祂使我躺臥…」），但到了最黑暗的死蔭幽谷時，大衛卻直接轉為親切的「祢」（「因為祢與我同在」）。真正的親密往往是在考驗與低谷中淬鍊出來的。\n\n今天無論你是在青草地上享安息，還是正在穿越繁忙與挑戰的幽谷，請仰望那位為羊捨命的好牧人。祂必以恩惠慈愛隨著你，使你的福杯滿溢！",
+    "contentEn": "Having tended flocks himself, David understood both the perils of the wilderness and the tender vigilance of a shepherd. Notice how the psalm shifts when the shadow deepens: David stops speaking about God in the third person (\"He leads me\") and speaks directly to Him (\"for You are with me\").\n\nDeep intimacy with the Lord is often forged right in life’s demanding valleys. The Shepherd who laid down His life for the sheep never abandons His own.\n\nWhether today brings green pastures or steep trails, keep your eyes on the Good Shepherd—His goodness and mercy will follow you all the way home.",
+    "sourceNameZh": "每日經文靈修",
+    "sourceNameEn": "Daily Devotional",
+    "sourceUrl": "#"
+  },
+  {
     "id": 79072,
     "dateStr": "2026-12-10",
     "titleZh": "真光照在黑暗裡",
