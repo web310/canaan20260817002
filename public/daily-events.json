@@ -1,12 +1,10 @@
 {
   "dateStr": "2026-12-13",
   "timezone": "America/Los_Angeles",
-  "updatedAt": "2026-12-13T22:33:44.432Z",
+  "updatedAt": "2026-12-13T23:25:51.273Z",
   "totalEvents": 4,
-  "prunedCount": 1,
-  "prunedEventIds": [
-    "event-20261212-kfb-hike"
-  ],
+  "prunedCount": 0,
+  "prunedEventIds": [],
   "events": [
     {
       "id": "sunday-school",
