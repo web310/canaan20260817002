@@ -26,6 +26,31 @@ export interface DailyDevotion {
 
 export const DAILY_DEVOTIONS: DailyDevotion[] = [
   {
+    "id": 79078,
+    "dateStr": "2026-12-16",
+    "titleZh": "心中的喜樂",
+    "titleEn": "Joy in the Lord",
+    "authorZh": "靈修同工",
+    "authorEn": "Church Devotional Team",
+    "passageReadingZh": "腓立比書 4:4-9",
+    "passageReadingEn": "Philippians 4:4-9",
+    "verseZh": "你們要靠主常常喜樂。我再說，你們要喜樂。應當一無挂慮，只要凡事藉著禱告、祈求，和感謝，將你們所要的告訴神。",
+    "verseEn": "Rejoice in the Lord always. I will say it again: Rejoice! Do not be anxious about anything, but in every situation, by prayer and petition, with thanksgiving, present your requests to God.",
+    "referenceZh": "腓立比書 4 章 4, 6 節",
+    "referenceEn": "Philippians 4:4, 6",
+    "reflectionZh": "當保羅在羅馬獄中寫下「要常常喜樂」時，他的喜樂顯然不受監獄高牆的限制。你目前的喜樂是建立在順利的環境，還是建立在主耶穌基督那永恆不變的同在？",
+    "reflectionEn": "Paul wrote \"Rejoice always\" from a prison cell. Is your joy tethered to fluctuating circumstances, or rooted in the unchanging presence and promises of Jesus?",
+    "prayerZh": "賜喜樂的主，感謝祢作我隨時的幫助與力量。求祢挪去我心中一切莫名的重擔與憂慮，教導我凡事藉著禱告與感恩交託給祢，領受那出人意外、保守我心懷意念的神聖平安。阿們！",
+    "prayerEn": "Lord of Joy, thank You for being my constant strength. Relieve my heart of anxious strivings and teach me to bring everything to You with thanksgiving, resting in Your transcendent peace. Amen.",
+    "thoughtZh": "真正的喜樂不是沒有問題，而是在一切問題中看見上帝同在的平安。",
+    "thoughtEn": "True joy is not the absence of trouble, but the abiding presence of the Prince of Peace.",
+    "contentZh": "使徒保羅在獄中寫下《腓立比書》，整卷書信卻洋溢著無比的喜樂。他深知世界的「快樂」往往短暫且取決於外在遭遇，但「靠主喜樂」卻深植於基督已經成就的救恩。\n\n保羅給出了保持喜樂的秘訣：第一是「凡事藉著禱告、祈求，和感謝，將你們所要的告訴神」；第二是領受「神所賜、出人意外的平安，必在基督耶穌裡保守你們的心懷意念」。當我們用感恩的心將憂慮交給神，屬天的喜樂便如清泉在心靈深處湧流。",
+    "contentEn": "Paul penned the letter of joy from a dark prison cell. True Christian joy is not dictated by worldly ease, but rooted in our eternal standing in Christ. Bringing our petitions to God with grateful hearts unleashes His supernatural peace.",
+    "sourceNameZh": "每日經文靈修",
+    "sourceNameEn": "Daily Devotional",
+    "sourceUrl": "#"
+  },
+  {
     "id": 79077,
     "dateStr": "2026-12-15",
     "titleZh": "在基督裡的盼望",
