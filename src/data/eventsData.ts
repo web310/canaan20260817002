@@ -4,7 +4,7 @@ import { ChurchEvent } from '../types';
 // CANAAN SHIN SHENG CHRISTIAN CHURCH - EVENTS & GATHERINGS MASTER DATA
 // Auto-generated & Synced for GitHub Repository & Cloudflare Pages Deployment
 // Daily 00:00 America/Los_Angeles Schedule Date: 2026-12-16
-// Updated at: 2026-12-16T17:45:44.037Z
+// Updated at: 2026-12-16T18:36:06.320Z
 // Total Events: 4
 // ============================================================================
 
