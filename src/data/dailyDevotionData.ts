@@ -26,6 +26,31 @@ export interface DailyDevotion {
 
 export const DAILY_DEVOTIONS: DailyDevotion[] = [
   {
+    "id": 79079,
+    "dateStr": "2026-12-17",
+    "titleZh": "信實的引導",
+    "titleEn": "Faithful Guidance",
+    "authorZh": "靈修同工",
+    "authorEn": "Church Devotional Team",
+    "passageReadingZh": "箴言 3:1-8",
+    "passageReadingEn": "Proverbs 3:1-8",
+    "verseZh": "你要專心仰賴耶和華，不可倚靠自己的聰明，在你一切所行的事上都要認定他，他必指引你的路。",
+    "verseEn": "Trust in the LORD with all your heart and lean not on your own understanding; in all your ways submit to him, and he will make your paths straight.",
+    "referenceZh": "箴言 3 章 5-6 節",
+    "referenceEn": "Proverbs 3:5-6",
+    "reflectionZh": "在面對未來的生涯、家庭或教會服事抉擇時，你是否容易陷入過度倚靠自己判斷的陷阱？「專心仰賴耶和華」在今天的具體生活中對你有何提醒？",
+    "reflectionEn": "When facing major decisions about work, family, or ministry, do you lean on your own calculations? What does trusting the Lord with all your heart look like for you today?",
+    "prayerZh": "信實引導的大牧者，感謝祢應許指引我的每一步。求祢賜我謙卑的心，在一切事上認定祢，放下自己的自負與憂慮，跟隨祢真理的亮光，走在蒙福平坦的義路上。阿們！",
+    "prayerEn": "Faithful Shepherd, thank You for the promise to direct my paths. Grant me a humble heart to acknowledge You in every decision, leaning not on my limited wisdom, but walking in Your truth. Amen.",
+    "thoughtZh": "當我們放手讓上帝掌舵，祂必引領我們渡過人生的每條險流，安抵蒙福的彼岸。",
+    "thoughtEn": "When we surrender the steering wheel to God, He faithfully navigates our paths into His rich blessing.",
+    "contentZh": "《箴言》3章5-6節是無數基督徒一生恪守的寶貴座右銘：「你要專心仰賴耶和華，不可倚靠自己的聰明，在你一切所行的事上都要認定他，他必指引你的路。」\n\n人的智慧再高超，所能預見的也不過是眼前的一小步；但創造宇宙的神卻看透過去、現在與未來。當我們在清晨將這一天交託給祂、在每一個抉擇前尋求祂的旨意時，祂信實的雙手必親自挪去障礙、修直我們的道路，使我們的一生滿載上帝奇妙的引領！",
+    "contentEn": "Proverbs 3:5-6 provides a timeless compass for life: trust the Lord wholeheartedly rather than our own limited understanding. Acknowledging God in every sphere of life invites His sovereign hand to guide our steps safely and fruitfully.",
+    "sourceNameZh": "每日經文靈修",
+    "sourceNameEn": "Daily Devotional",
+    "sourceUrl": "#"
+  },
+  {
     "id": 79078,
     "dateStr": "2026-12-16",
     "titleZh": "心中的喜樂",
