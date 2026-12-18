@@ -26,6 +26,31 @@ export interface DailyDevotion {
 
 export const DAILY_DEVOTIONS: DailyDevotion[] = [
   {
+    "id": 79080,
+    "dateStr": "2026-12-18",
+    "titleZh": "以馬內利：神與我們同在",
+    "titleEn": "Immanuel: God With Us Always",
+    "authorZh": "靈修同工",
+    "authorEn": "Church Devotional Team",
+    "passageReadingZh": "馬太福音 1:18-25",
+    "passageReadingEn": "Matthew 1:18-25",
+    "verseZh": "必有童女懷孕生子；人要稱他的名為以馬內利。（以馬內利翻出來就是「神與我們同在」。）",
+    "verseEn": "Matthew 1:23",
+    "referenceZh": "馬太福音 1 章 23 節",
+    "referenceEn": "Matthew 1:23",
+    "reflectionZh": "「神與我們同在」這句應許，在你目前面對的工作、家庭或健康景況中，帶給你怎樣的安慰與力量？你今天打算如何刻意留出空間親近祂？",
+    "reflectionEn": "How does the promise of \"God with us\" speak comfort into your present work, family, or health circumstances? How will you intentionally pause to rest in His presence today?",
+    "prayerZh": "天上的父啊，感謝祢賜下「以馬內利」的救恩應許，使我們無論走過高山或低谷都不再孤單。求聖靈今天時刻提醒我祢就在身邊，賜我剛強壯膽與屬天的喜樂。阿們！",
+    "prayerEn": "Heavenly Father, thank You for the unfailing promise of Immanuel. Because You are with us in every valley and mountaintop, we are never alone. Fill my spirit today with courage and abiding joy. Amen.",
+    "thoughtZh": "信仰最寶貴的禮物不是所有難題瞬間消失，而是全能的救主親自與我們並肩同行。",
+    "thoughtEn": "The greatest gift of faith is not an effortless road, but the unshakeable assurance that the Savior walks every mile beside us.",
+    "contentZh": "約瑟在得知馬利亞懷孕的訊息時，心中想必充滿震驚與無助。在人看來幾乎無解的困境中，主的使者在夢中向他顯現，並宣告先知以賽亞的應許：「人要稱祂的名為以馬內利——就是神與我們同在。」\n\n「以馬內利」並非僅止於節期卡片上的祝福詞句，而是基督徒每一天最真實的依靠。上帝並未應許我們的人生從此沒有風雨，但祂以自己兒子的降生作為永遠的憑據：在風浪中，船上永遠有祂；在曠野裡，腳步永遠有祂相伴。\n\n今天當你感到孤單或重擔壓肩時，不妨輕聲呼喚主的名：「以馬內利」。讓這份神聖的同在成為你心靈最穩固的錨，平靜安穩地迎接今日的每一個時刻。",
+    "contentEn": "When Joseph faced confusing news and an uncertain future, an angel reminded him of Isaiah’s ancient promise: \"They will call him Immanuel, which means God with us.\"\n\nImmanuel is far more than a seasonal greeting; it is the daily anchor of the believer’s soul. God does not promise a life free of storms, yet through Christ He guarantees that we never weather any storm alone.\n\nWhenever loneliness or heavy responsibility presses in today, whisper the name Immanuel. Let the certainty of God’s nearness steady your heart and renew your strength.",
+    "sourceNameZh": "每日經文靈修",
+    "sourceNameEn": "Daily Devotional",
+    "sourceUrl": "#"
+  },
+  {
     "id": 79079,
     "dateStr": "2026-12-17",
     "titleZh": "信實的引導",
