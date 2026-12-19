@@ -26,6 +26,31 @@ export interface DailyDevotion {
 
 export const DAILY_DEVOTIONS: DailyDevotion[] = [
   {
+    "id": 79081,
+    "dateStr": "2026-12-19",
+    "titleZh": "大喜的信息給萬民",
+    "titleEn": "Good News of Great Joy for All People",
+    "authorZh": "靈修同工",
+    "authorEn": "Church Devotional Team",
+    "passageReadingZh": "路加福音 2:8-20",
+    "passageReadingEn": "Luke 2:8-20",
+    "verseZh": "那天使對他們說：「不要懼怕！我報給你們大喜的信息，是關乎萬民的；因今天在大衛的城裡，為你們生了救主，就是主基督。」",
+    "verseEn": "Luke 2:10-11",
+    "referenceZh": "路加福音 2 章 10-11 節",
+    "referenceEn": "Luke 2:10-11",
+    "reflectionZh": "上帝選擇先向在野地守夜、平凡辛勞的牧羊人報喜訊，這對你認識神的屬性有什麼啟發？今天誰最需要從你這裡聽見一句帶著盼望的鼓勵？",
+    "reflectionEn": "What does God’s choice to announce Christ’s birth first to humble shepherds reveal about His heart? Who around you could use a word of gospel encouragement today?",
+    "prayerZh": "創造天地的主啊，感謝祢降卑自己為我們生了救主，將這關乎萬民的大喜信息賜給平凡的我們。求祢打開我的眼睛看見身邊有需要的人，像牧羊人一樣喜樂傳揚祢的恩典。阿們！",
+    "prayerEn": "Gracious Lord, thank You for sending a Savior to ordinary people like us—good news of great joy for all nations. Open my eyes today to share Your grace and encouragement with those around me. Amen.",
+    "thoughtZh": "福音的奇妙在於：最高貴的天國君王，最先擁抱最謙卑平凡的守望者。",
+    "thoughtEn": "The wonder of the Gospel is that the King of Heaven first revealed His glory to humble shepherds keeping watch in the night.",
+    "contentZh": "在第一世紀的猶太社會裡，牧羊人常年露宿野地，社會地位並不顯赫；然而就在那個寂靜的夜晚，主的榮光四面照著他們，天軍齊聲讚美：「在至高之處榮耀歸與神！在地上平安歸與他所喜悅的人！」\n\n福音從來不是少數人的專利，而是「關乎萬民的大喜信息」。救主耶穌不是為完美無瑕的人而來，而是為著每一個渴望拯救、需要恩典與盼望的靈魂降生。\n\n讀經後，牧羊人急忙前去尋見聖嬰，並把所聽見所看見的傳開。願我們今天也懷著同樣單純歡喜的心來到主前，並把這份真實的平安與喜樂傳遞出去！",
+    "contentEn": "In first-century Judea, shepherds worked quiet, unheralded night shifts far from the centers of power. Yet it was precisely to these ordinary watchmen that the glory of the Lord shone bright, accompanied by the angel choir announcing peace on earth.\n\nThe Gospel was never reserved for the elite—it is \"good news of great joy that will be for all the people.\" Christ came for every weary heart seeking mercy, hope, and restoration.\n\nJust as the shepherds hurried to see the child and joyfully spread the word, let us draw near to Jesus today and share His peace generously with others.",
+    "sourceNameZh": "每日經文靈修",
+    "sourceNameEn": "Daily Devotional",
+    "sourceUrl": "#"
+  },
+  {
     "id": 79080,
     "dateStr": "2026-12-18",
     "titleZh": "以馬內利：神與我們同在",
