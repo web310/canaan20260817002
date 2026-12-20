@@ -26,6 +26,31 @@ export interface DailyDevotion {
 
 export const DAILY_DEVOTIONS: DailyDevotion[] = [
   {
+    "id": 79103,
+    "dateStr": "2026-12-20",
+    "titleZh": "真誠的接待",
+    "titleEn": "Genuine Hospitality",
+    "authorZh": "靈修同工",
+    "authorEn": "Church Devotional Team",
+    "passageReadingZh": "希伯來書 13:1-8",
+    "passageReadingEn": "Hebrews 13:1-8",
+    "verseZh": "你們務要常存弟兄相愛的心。不可忘記用愛心接待客旅；因為曾有接待客旅的，不知不覺就接待了天使。",
+    "verseEn": "Keep on loving one another as brothers and sisters. Do not forget to show hospitality to strangers, for by so doing some people have shown hospitality to angels without knowing it.",
+    "referenceZh": "希伯來書 13 章 1-2 節",
+    "referenceEn": "Hebrews 13:1-2",
+    "reflectionZh": "接待不僅是提供飯食或住處，更是敞開心扉接納他人。本週你可以如何實踐「愛心接待客旅」的真理，使走進加南教會的新朋友感到被尊重與被愛？",
+    "reflectionEn": "Hospitality is more than opening doors; it is opening hearts. How can you practice sincere Christian hospitality to newcomers and brothers and sisters this week?",
+    "prayerZh": "慈愛的天父，感謝祢在基督裡無條件地接納了我這個罪人。求祢賜我寬廣的心胸與真誠的愛心，使我樂於接待身邊的鄰舍與客旅，讓他們在我們的熱情中遇見耶穌基督的愛！阿們！",
+    "prayerEn": "Generous Father, You welcomed me with open arms of grace. Give me a generous heart to show hospitality, kindness, and love, that strangers may experience the gentle welcome of Christ. Amen.",
+    "thoughtZh": "當我們打開心門接待他人時，我們就是在迎接基督自己的同在。",
+    "thoughtEn": "Whenever we open our hearts to welcome others in love, we welcome the presence of Christ Himself.",
+    "contentZh": "《希伯來書》13章勉勵信徒：「不可忘記用愛心接待客旅；因為曾有接待客旅的，不知不覺就接待了天使。」在古代，客旅往往面臨孤立與危險；今天，許多人在現代社會中同樣感到孤獨與疏離。\n\n基督徒的接待之道，是反映天父款待我們的恩典。當我們在主日崇拜中主動向新朋友微笑致意、互道問安，或在日常生活中關心孤單的鄰居時，神的愛就在這些平凡而溫暖的舉動中真實流露出來！",
+    "contentEn": "Hebrews 13 urges believers never to forget hospitality. Opening our homes and hearts to others reflects God's welcoming grace toward us. A warm greeting or a listening ear can be an instrument of divine comfort.",
+    "sourceNameZh": "每日經文靈修",
+    "sourceNameEn": "Daily Devotional",
+    "sourceUrl": "#"
+  },
+  {
     "id": 79081,
     "dateStr": "2026-12-19",
     "titleZh": "大喜的信息給萬民",
