@@ -26,6 +26,31 @@ export interface DailyDevotion {
 
 export const DAILY_DEVOTIONS: DailyDevotion[] = [
   {
+    "id": 79105,
+    "dateStr": "2026-12-22",
+    "titleZh": "出人意外的平安",
+    "titleEn": "Peace That Transcends Understanding",
+    "authorZh": "靈修同工",
+    "authorEn": "Church Devotional Team",
+    "passageReadingZh": "腓立比書 4:4-9",
+    "passageReadingEn": "Philippians 4:4-9",
+    "verseZh": "應當一無掛慮，只要凡事藉著禱告、祈求，和感謝，將你們所要的告訴神。神所賜、出人意外的平安必在基督耶穌裡保守你們的心懷意念。",
+    "verseEn": "Philippians 4:6-7",
+    "referenceZh": "腓立比書 4 章 6-7 節",
+    "referenceEn": "Philippians 4:6-7",
+    "reflectionZh": "「禱告、祈求、和感謝」這三個動作中，你最常忽略哪一個？為什麼在還沒看見結果前就先行獻上「感謝」，能改變我們面對壓力的心境？",
+    "reflectionEn": "Between prayer, petition, and thanksgiving, which posture do you find hardest when anxious? How does thanking God in advance reshape your perspective today?",
+    "prayerZh": "賜平安的主啊，我將今天所有的計畫、牽掛與憂慮都放在祢的施恩座前。感謝祢垂聽禱告，求祢那超越人所能測度的平安，如衛兵般看守我在基督裡的心懷意念。阿們！",
+    "prayerEn": "Lord of Peace, I lay every plan, burden, and worry at Your throne of grace today. Guard my heart and mind in Christ Jesus with Your peace that surpasses all human understanding. Amen.",
+    "thoughtZh": "平安不是環境風平浪靜，而是在禱告交託之後，內心被基督恩典站崗守護的篤定。",
+    "thoughtEn": "True peace is not the absence of storm clouds, but the garrison of Christ’s grace guarding the heart through thankful prayer.",
+    "contentZh": "使徒保羅寫下《腓立比書》這段極具安慰力的勸勉時，他本人正身處羅馬的監牢之中。這證明了基督徒的喜樂與平安，從來不是建立在順遂的環境上，而是建立在與基督相連的禱告生活裡。\n\n原文中「保守你們的心懷意念」的「保守」，是當時羅馬駐軍站崗護衛城門的軍事用語。當我們把焦慮化作帶有感恩的禱告告訴神，天父便差遣祂那「出人意外的平安」駐守在我們心門口，阻擋恐懼與沮喪的侵擾。\n\n今天每當一個憂慮的念頭浮現，就把它化作一句簡短的禱告與感謝交給主吧！讓神的平安成為你今日最美的裝飾。",
+    "contentEn": "Paul penned these words of joy and peace not from a comfortable villa, but while under Roman imprisonment. That alone reminds us that Christian peace does not depend on peaceful circumstances—it flows from an active life of prayer.\n\nIn the original Greek, the word \"guard\" pictures soldiers standing watch over a fortified city. When we bring our cares to God with thanksgiving, His transcendent peace takes post at the gate of our hearts and minds.\n\nToday, let every passing worry become an immediate prompt to pray and give thanks, trusting the Lord to keep watch over your soul.",
+    "sourceNameZh": "每日經文靈修",
+    "sourceNameEn": "Daily Devotional",
+    "sourceUrl": "#"
+  },
+  {
     "id": 79104,
     "dateStr": "2026-12-21",
     "titleZh": "真光照在黑暗裡",
